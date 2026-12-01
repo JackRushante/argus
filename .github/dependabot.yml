@@ -23,7 +23,7 @@ updates:
       - dependency-name: "androidx.hilt:*"
         versions: [">=1.4.0"]
       - dependency-name: "com.google.dagger*"
-        versions: [">=2.60"]
+        versions: [">=2.59"]
       # OkHttp 5.5+ needs compileSdk 37, past what AGP 8.13 supports.
       - dependency-name: "com.squareup.okhttp3:*"
         versions: [">=5.5.0"]
