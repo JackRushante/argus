@@ -1,7 +1,7 @@
 [
  {
   "id": "I01-intent-none-local_ui+audio_mode+display+launch",
-  "title": "Intent di un'altra app: l'azione e il testo dell'extra combaciano (evento sintetico) / azioni base",
+  "title": "Intent di un'altra app: l'azione e il testo dell'extra combaciano (broadcast vero da adb) / azioni base",
   "cond": "none",
   "rule": {
    "name": "I01-intent-none-local_ui+audio_mode+display+launch",
@@ -39,9 +39,11 @@
    "run": "SUCCEEDED"
   },
   "fire": {
-   "payload": {
-    "text": "mi serve AIUTO ora"
-   }
+   "real": [
+    2,
+    "am broadcast -a dev.argus.e2e.WATCH_PING --es msg mi_serve_AIUTO_ora"
+   ],
+   "settle_s": 2
   },
   "checks": [
    {
