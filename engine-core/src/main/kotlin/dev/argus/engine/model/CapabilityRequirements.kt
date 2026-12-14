@@ -95,6 +95,7 @@ object CapabilityIds {
     const val TRIGGER_NEXT_ALARM = "trigger.next_alarm"
     const val TRIGGER_APP_USAGE = "trigger.app_usage"
     const val TRIGGER_USER_MODE_CHANGED = "trigger.user_mode_changed"
+    const val TRIGGER_INTENT_RECEIVED = "trigger.intent_received"
     const val STATE_WIFI_CONNECTED = "state.wifi_connected"
     const val STATE_BLUETOOTH_CONNECTED = "state.bluetooth_connected"
     const val STATE_HEADSET_CONNECTED = "state.headset_connected"
@@ -229,6 +230,7 @@ object CapabilityRequirements {
         is Trigger.NextAlarm -> setOf(CapabilityIds.TRIGGER_NEXT_ALARM)
         is Trigger.AppUsage -> setOf(CapabilityIds.TRIGGER_APP_USAGE)
         is Trigger.UserModeChanged -> setOf(CapabilityIds.TRIGGER_USER_MODE_CHANGED)
+        is Trigger.IntentReceived -> setOf(CapabilityIds.TRIGGER_INTENT_RECEIVED)
     }
 
     private fun forCondition(condition: Condition): Set<String> = when (condition) {

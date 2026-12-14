@@ -747,6 +747,9 @@ class ProgramInterpreter(
                 // 0.8: il titolo dell'evento di calendario che ha fatto scattare la regola.
                 trigger is Trigger.CalendarEvent && current is TriggerEvent.CalendarEventFired ->
                     if (field == TriggerField.TITLE) current.title else null
+                // 0.8: il valore dell'extra nominato dalla regola; esterno come il testo di un SMS.
+                trigger is Trigger.IntentReceived && current is TriggerEvent.IntentReceived ->
+                    if (field == TriggerField.TEXT) current.text else null
                 else -> null
             }
         }

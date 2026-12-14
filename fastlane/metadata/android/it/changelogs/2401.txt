@@ -1,0 +1,1 @@
+Nuovo trigger: una regola può partire quando un'altra app invia un intent, per esempio un orologio Bangle.js tramite Gadgetbridge. Scegli l'azione e, se vuoi, un extra da leggere o da filtrare. Qualunque app può inviarlo, quindi queste regole non eseguono mai comandi shell né macro sullo schermo. Più librerie aggiornate (Kotlin 2.5).

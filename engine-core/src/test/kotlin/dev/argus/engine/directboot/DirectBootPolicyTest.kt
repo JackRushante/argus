@@ -80,6 +80,7 @@ class DirectBootPolicyTest {
         Trigger.NextAlarm(10) to false,
         Trigger.AppUsage("com.example.app", 30) to false,
         Trigger.UserModeChanged() to false,
+        Trigger.IntentReceived("com.example.watch.ping") to false,
     )
 
     /** Every action type with the decision it must get. */

@@ -36,6 +36,7 @@ object DryRunEvents {
         is Trigger.Connectivity -> listOf(DryRunField.NAME)
         is Trigger.CalendarEvent -> listOf(DryRunField.TITLE)
         is Trigger.UserModeChanged -> if (trigger.to == null) listOf(DryRunField.MODE) else emptyList()
+        is Trigger.IntentReceived -> if (trigger.extraKey != null) listOf(DryRunField.TEXT) else emptyList()
         is Trigger.Time, Trigger.Immediate, is Trigger.Geofence, is Trigger.Sensor, is Trigger.Screen,
         is Trigger.Battery, is Trigger.AudioOutput, is Trigger.ModeChanged, is Trigger.Media, Trigger.Manual,
         is Trigger.AppEvent, is Trigger.NfcTag, is Trigger.NextAlarm, is Trigger.AppUsage,
@@ -52,6 +53,7 @@ object DryRunEvents {
         is Trigger.PhoneState -> DryRunSample(number = trigger.number.orEmpty(), text = trigger.textMatch.orEmpty())
         is Trigger.Connectivity -> DryRunSample(name = trigger.match.orEmpty())
         is Trigger.CalendarEvent -> DryRunSample(title = trigger.titleMatch.orEmpty())
+        is Trigger.IntentReceived -> DryRunSample(text = trigger.extraMatch.orEmpty())
         else -> DryRunSample()
     }
 
@@ -129,6 +131,11 @@ object DryRunEvents {
             is Trigger.UserModeChanged -> TriggerEvent.UserModeChanged(
                 to = trigger.to ?: sample.mode,
                 from = null,
+            )
+            is Trigger.IntentReceived -> TriggerEvent.IntentReceived(
+                action = trigger.action,
+                text = if (trigger.extraKey != null) sample.text.ifEmpty { null } else null,
+                extraKey = trigger.extraKey,
             )
         }
     }

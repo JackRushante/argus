@@ -1,0 +1,1 @@
+New trigger: a rule can start when another app sends an intent, for example a Bangle.js watch through Gadgetbridge. You choose the action and, if you want, one extra to read or filter on. Any app can send it, so such rules never run shell commands or screen macros. Plus newer libraries (Kotlin 2.5).

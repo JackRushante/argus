@@ -113,6 +113,7 @@ class AiBenchCasesTest {
             "next alarm" to triggers { type(it) == "next_alarm" },
             "app usage" to triggers { type(it) == "app_usage" },
             "user mode changed" to triggers { type(it) == "user_mode_changed" },
+            "intent received" to triggers { type(it) == "intent_received" },
             "geofence dwell" to triggers { type(it) == "geofence" && text(it, "transition") == "DWELL" },
             "gesture" to triggers { type(it) == "sensor" && text(it, "kind").let { kind -> kind == "shake" || kind == "flip_face_down" } },
         )
@@ -505,7 +506,7 @@ class AiBenchCasesTest {
             }
             "sensor" -> str("kind")?.let { "sensor.$it" }
             // 0.8: wire name e capability coincidono.
-            "calendar_event", "nfc_tag", "next_alarm", "app_usage", "user_mode_changed" -> str("type")
+            "calendar_event", "nfc_tag", "next_alarm", "app_usage", "user_mode_changed", "intent_received" -> str("type")
             else -> null
         }
     }

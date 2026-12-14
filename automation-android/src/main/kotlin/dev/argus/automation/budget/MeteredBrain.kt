@@ -424,6 +424,7 @@ class MeteredBrain(
         is TriggerEvent.NotificationPosted ->
             listOfNotNull(event.text, event.title, event.sender).sumOf { it.length.toLong() }
         is TriggerEvent.PhoneStateChanged -> event.smsText?.length?.toLong() ?: 0L
+        is TriggerEvent.IntentReceived -> event.text?.length?.toLong() ?: 0L
         else -> 0L
     }
 

@@ -716,6 +716,8 @@ class AndroidCapabilityProbeTest {
                 "manual",
                 // 0.8: cambio di modalità, evento interno ad Argus.
                 "user_mode_changed",
+                // 0.8: l'intent di un'altra app, sempre armabile (nessun permesso).
+                "intent_received",
                 "notification",
                 "phone_state.sms",
                 "connectivity.wifi",

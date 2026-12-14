@@ -2,6 +2,7 @@ package dev.argus.automation.connectivity
 
 import dev.argus.automation.triggers.DeviceEventDemand
 import dev.argus.automation.triggers.AppUsageWatch
+import dev.argus.automation.triggers.IntentWatch
 import dev.argus.automation.triggers.deviceEventSource
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.ConnMedium
@@ -95,6 +96,12 @@ class ConnectivitySentinelCoordinator(
                 val trigger = automation.listenedTrigger<Trigger.AppUsage>() ?: return@mapNotNull null
                 val fingerprint = automation.approvalFingerprint ?: return@mapNotNull null
                 AppUsageWatch(automation.id, fingerprint, trigger.pkg, trigger.minutes)
+            },
+        )
+        // 0.8: gli intent attesi, prima delle sorgenti: chi registra il receiver legge già l'insieme aggiornato.
+        deviceEvents.updateIntentWatches(
+            armed.flatMapTo(linkedSetOf()) { rule ->
+                rule.listenedTriggers.filterIsInstance<Trigger.IntentReceived>().map { IntentWatch(it.action, it.extraKey) }
             },
         )
         deviceEvents.update(

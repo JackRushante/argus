@@ -50,6 +50,8 @@ object StaticShellSafety {
         is Trigger.AppUsage -> false
         // 0.8: la modalità può cambiarla una regola scattata da un evento esterno.
         is Trigger.UserModeChanged -> false
+        // 0.8: il broadcast lo può inviare qualunque app del telefono: nessuna identità.
+        is Trigger.IntentReceived -> false
         is Trigger.Notification -> verifiedContact(
             pkg = trigger.pkg,
             conversationId = trigger.conversationId,
@@ -81,6 +83,7 @@ object StaticShellSafety {
         is TriggerEvent.CalendarEventFired -> false
         is TriggerEvent.AppUsageChanged -> false
         is TriggerEvent.UserModeChanged -> false
+        is TriggerEvent.IntentReceived -> false
         is TriggerEvent.NotificationPosted -> verifiedContact(
             pkg = event.pkg,
             conversationId = event.conversationId,

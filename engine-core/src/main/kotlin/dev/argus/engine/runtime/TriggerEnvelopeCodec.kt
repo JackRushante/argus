@@ -153,6 +153,12 @@ object TriggerEnvelopeCodec {
                 // Solo se vero: un cambio non concatenato conserva la forma di prima.
                 if (event.chained) put("chained", true)
             }
+            is TriggerEvent.IntentReceived -> {
+                put("type", "intent")
+                put("action", event.action)
+                put("extraKey", event.extraKey)
+                put("text", event.text)
+            }
         }
         return JsonObject(fields)
     }
@@ -236,6 +242,11 @@ object TriggerEnvelopeCodec {
                 o.string("to") ?: return null,
                 o.string("from"),
                 chained = o.bool("chained") == true,
+            )
+            "intent" -> TriggerEvent.IntentReceived(
+                o.string("action") ?: return null,
+                o.string("text"),
+                o.string("extraKey"),
             )
             else -> null
         }

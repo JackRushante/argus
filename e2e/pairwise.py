@@ -28,6 +28,8 @@ TRIGGERS = [
     "calendar_event",
     # 0.8: la modalità dell'utente cambia (schermata, riquadro, widget o set_user_mode).
     "user_mode_changed",
+    # 0.8: un'altra app invia un intent in broadcast (per esempio Gadgetbridge per un orologio).
+    "intent_received",
 ]
 
 # Classi di azioni: raggruppano i tipi per natura dell'effetto e per tier. `wait`, `if` e `while` non
