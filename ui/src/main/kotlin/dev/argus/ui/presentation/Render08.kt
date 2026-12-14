@@ -101,6 +101,28 @@ internal object Trigger08Render {
                 ?: l.pick("the user mode changes", "cambia la modalità utente")
             )
 
+    /**
+     * L'intent di un'altra app. Il testo dell'azione e dell'extra è quello approvato, per intero e in una sola
+     * riga (mai parafrasato): è ciò che l'altra app deve inviare.
+     */
+    fun intentReceived(t: Trigger.IntentReceived, l: RenderLanguage): String {
+        val action = VisibleText.singleLine(t.action)
+        val head = l.pick(
+            "the intent `$action` is received",
+            "arriva l'intent `$action`",
+        )
+        val filter = t.extraKey?.let { key ->
+            val name = VisibleText.singleLine(key)
+            t.extraMatch?.let { match ->
+                l.pick(
+                    " with $name containing \"${VisibleText.singleLine(match)}\"",
+                    " con $name che contiene «${VisibleText.singleLine(match)}»",
+                )
+            } ?: l.pick(" (reads $name)", " (legge $name)")
+        }.orEmpty()
+        return RuleRenderMapper.whenPrefix(l) + head + filter
+    }
+
     fun shake(l: RenderLanguage): String = l.pick("you shake the phone", "scuoti il telefono")
 
     fun flipFaceDown(l: RenderLanguage): String =
