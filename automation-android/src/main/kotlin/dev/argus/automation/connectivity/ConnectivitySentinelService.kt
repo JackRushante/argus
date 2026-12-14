@@ -162,10 +162,15 @@ class ConnectivitySentinelService : Service() {
             recoverMissed,
             appPackages = { demand.appPackages.value },
             appUsageWatches = { demand.appUsage.value },
+            intentWatches = { demand.intentWatches.value },
         )
         deviceSources = sources
         deviceDemandJob = scope.launch {
             demand.sources.collect { required -> sources.apply(required) }
+        }
+        // 0.8: le azioni degli intent attesi cambiano a ogni arm/disarm: il receiver si riregistra.
+        scope.launch {
+            demand.intentWatches.collect { sources.refreshIntents() }
         }
     }
 

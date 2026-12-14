@@ -46,11 +46,17 @@ class AndroidDeviceEventSources(
     private val appPackages: () -> Set<String> = { emptySet() },
     /** 0.8: regole armate `app_usage` (letto a ogni controllo del tempo d'uso). */
     private val appUsageWatches: () -> List<AppUsageWatch> = { emptyList() },
+    /** 0.8: intent attesi dalle regole armate `intent_received` (letto a ogni registrazione e a ogni consegna). */
+    private val intentWatches: () -> Set<IntentWatch> = { emptySet() },
 ) {
     private val appContext = context.applicationContext
     private val lock = Any()
     private val registered = LinkedHashMap<DeviceEventSource, Registration>()
     private var closed = false
+
+    /** Le azioni a cui è registrato il receiver degli intent; `null` = non registrato. */
+    private var intentActions: Set<String>? = null
+    private val intentRouter = IntentEventRouter({ intentWatches() })
 
     /**
      * [unregister] toglie il receiver; [forget] dimentica lo stato della sorgente e vale solo quando è
@@ -83,6 +89,28 @@ class AndroidDeviceEventSources(
         }
     }
 
+    /**
+     * Le azioni attese sono cambiate: riregistra il receiver degli intent con quelle nuove, oppure lo toglie
+     * se non ce ne sono più. Senza la sorgente [DeviceEventSource.INTENT] attiva non fa nulla.
+     */
+    fun refreshIntents() {
+        synchronized(lock) {
+            if (closed) return
+            val previous = registered[DeviceEventSource.INTENT] ?: return
+            if (intentActions == currentIntentActions()) return
+            runCatching(previous.unregister)
+            registered.remove(DeviceEventSource.INTENT)
+            try {
+                registered[DeviceEventSource.INTENT] = register(DeviceEventSource.INTENT)
+                Log.i(TAG, "sorgente INTENT riregistrata")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "sorgente INTENT non registrata: ${error::class.java.simpleName}")
+            }
+        }
+    }
+
     /** Toglie tutti i receiver senza dimenticare lo stato: il servizio può rinascere dopo un kill. */
     fun close() {
         synchronized(lock) {
@@ -101,6 +129,7 @@ class AndroidDeviceEventSources(
         DeviceEventSource.MEDIA -> registerMedia()
         DeviceEventSource.APP_EVENT -> registerAppEvents()
         DeviceEventSource.APP_USAGE -> registerAppUsage()
+        DeviceEventSource.INTENT -> registerIntents()
     }
 
     /** Una consegna: parte sul thread del callback, nell'ordine di arrivo, e prosegue sul dispatcher. */
@@ -389,6 +418,34 @@ class AndroidDeviceEventSources(
             unregister = {
                 appContext.unregisterReceiver(receiver)
                 monitor.close()
+            },
+        )
+    }
+
+    // --- Intent di altre app (0.8) -----------------------------------------------------------------------
+
+    private fun currentIntentActions(): Set<String> = intentWatches().mapTo(sortedSetOf()) { it.action }
+
+    /**
+     * UN receiver dinamico per le azioni delle regole armate `intent_received`. ESPORTATO di proposito: a
+     * inviare l'intent è un'altra app, e un receiver non esportato non lo riceverebbe. Per questo i dati sono
+     * esterni (UNTRUSTED) e il trigger non avvia mai shell né macro. Un'azione che non è nell'insieme si
+     * ignora anche se arrivasse (vedi [IntentEventRouter]). Nessun receiver nel manifest. Senza azioni non si
+     * registra nulla.
+     */
+    private fun registerIntents(): Registration {
+        val actions = currentIntentActions()
+        intentActions = actions
+        if (actions.isEmpty()) return Registration(unregister = { intentActions = null })
+        val receiver = IntentBroadcastReceiver(intentRouter, nowMillis) { delivery, at ->
+            deliver("intent") { ingress.onIntentReceived(delivery.action, delivery.extraKey, delivery.text, at) }
+        }
+        val filter = IntentFilter().apply { actions.forEach(::addAction) }
+        ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        return Registration(
+            unregister = {
+                intentActions = null
+                appContext.unregisterReceiver(receiver)
             },
         )
     }

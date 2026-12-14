@@ -55,6 +55,7 @@ fun triggerTypeOf(trigger: Trigger): String = when (trigger) {
     is Trigger.NextAlarm -> "next_alarm"
     is Trigger.AppUsage -> "app_usage"
     is Trigger.UserModeChanged -> "user_mode_changed"
+    is Trigger.IntentReceived -> "intent_received"
 }
 
 /**
@@ -238,6 +239,19 @@ class E2eEventFactory(private val nowMillis: () -> Long = System::currentTimeMil
                 at,
             )
 
+            // 0.8: l'intent di un'altra app. L'azione e l'extra seguono la regola, il payload li può cambiare
+            // (`action`, `extraKey`, `text`); il testo c'è solo se c'è un extra, come nella sorgente reale.
+            "intent_received" -> {
+                val trigger = own as? Trigger.IntentReceived
+                val extraKey = if (payload.containsKey("extraKey")) payload.string("extraKey") else trigger?.extraKey
+                devices.intentReceived(
+                    payload.string("action") ?: trigger?.action ?: DEFAULT_ACTION,
+                    extraKey,
+                    extraKey?.let { payload.string("text") ?: trigger?.extraMatch ?: "e2e text" },
+                    at,
+                )
+            }
+
             else -> return E2eEventResult.Invalid("unknown_event_type")
         }
         return if (built == null) E2eEventResult.Invalid("event_rejected_by_parser") else E2eEventResult.Built(built, type)
@@ -258,6 +272,7 @@ class E2eEventFactory(private val nowMillis: () -> Long = System::currentTimeMil
         const val DEFAULT_NUMBER = "+393331234567"
         const val DEFAULT_TAG = "04:E2:E0:00:00:00:01"
         const val DEFAULT_MODE = "e2e"
+        const val DEFAULT_ACTION = "com.example.e2e.INTENT"
     }
 }
 
