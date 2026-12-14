@@ -63,3 +63,42 @@ object GeofenceDwellPolicy {
 
     fun validDelay(delayMs: Long): Boolean = delayMs in MIN_DELAY_MS..MAX_DELAY_MS
 }
+
+/**
+ * Trigger `intent_received`: limiti dell'azione e dell'extra, e come il valore di un extra diventa il testo
+ * dell'evento. L'azione la sceglie chi invia (per esempio Gadgetbridge per un orologio Bangle.js): le azioni di
+ * sistema (`android.*`, `com.android.*`) hanno già i loro trigger e qui si rifiutano.
+ */
+object IntentTriggerPolicy {
+    const val MAX_ACTION_CHARS = 200
+    const val MAX_EXTRA_KEY_CHARS = 100
+
+    private val NAME_FORM = Regex("^[A-Za-z0-9_.]+$")
+    private val SYSTEM_PREFIXES = listOf("android.", "com.android.")
+
+    /** Solo `[A-Za-z0-9_.]`, 1..[MAX_ACTION_CHARS] caratteri e almeno un punto. */
+    fun validActionShape(action: String): Boolean =
+        action.length in 1..MAX_ACTION_CHARS && NAME_FORM.matches(action) && '.' in action
+
+    /** Un'azione di sistema (`android.*`, `com.android.*`, senza badare alle maiuscole). */
+    fun isSystemAction(action: String): Boolean =
+        SYSTEM_PREFIXES.any { action.startsWith(it, ignoreCase = true) }
+
+    fun validAction(action: String): Boolean = validActionShape(action) && !isSystemAction(action)
+
+    /** Il nome di un extra: stessi caratteri dell'azione, 1..[MAX_EXTRA_KEY_CHARS], il punto non è obbligatorio. */
+    fun validExtraKey(key: String): Boolean = key.length in 1..MAX_EXTRA_KEY_CHARS && NAME_FORM.matches(key)
+
+    /**
+     * Il testo dell'evento per il valore di un extra: String, Int, Long, Boolean, Double o Float diventano il loro
+     * `toString()`; qualunque altro tipo, `null` o un testo oltre [dev.argus.engine.runtime.VarScope.MAX_RUNTIME_VALUE_CHARS]
+     * = assente (`null`).
+     */
+    fun extraText(value: Any?): String? {
+        val text = when (value) {
+            is String, is Int, is Long, is Boolean, is Double, is Float -> value.toString()
+            else -> return null
+        }
+        return text.takeIf { it.length <= dev.argus.engine.runtime.VarScope.MAX_RUNTIME_VALUE_CHARS }
+    }
+}

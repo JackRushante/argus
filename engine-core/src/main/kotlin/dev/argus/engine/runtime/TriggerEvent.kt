@@ -169,4 +169,14 @@ sealed interface TriggerEvent {
      * lo riceve (il [TriggerMatcher] lo rifiuta), così due regole non si rimbalzano la modalità all'infinito.
      */
     data class UserModeChanged(val to: String, val from: String?, val chained: Boolean = false) : TriggerEvent
+
+    /**
+     * Un'altra app ha inviato in broadcast l'intent [action]. [text] è il valore dell'extra che la regola
+     * ha nominato (`extraKey`), già reso testo e limitato; null = nessun extra, tipo non supportato o
+     * troppo lungo. Chiunque sul telefono può inviare il broadcast: [text] è un dato esterno (UNTRUSTED)
+     * e il suo contenuto non entra mai in un `toString()` (quindi nei log).
+     */
+    data class IntentReceived(val action: String, val text: String? = null) : TriggerEvent {
+        override fun toString(): String = "IntentReceived(action=$action, text=${text?.let { "<redacted>" }})"
+    }
 }

@@ -54,6 +54,12 @@ class TriggerMatcher {
         spec is Trigger.UserModeChanged && event is TriggerEvent.UserModeChanged ->
             !event.chained && (spec.to == null || spec.to.equals(event.to, ignoreCase = true))
 
+        // Intent di un'altra app: azione esatta; con `extraMatch` il testo dell'extra deve contenerlo
+        // (senza maiuscole, come `textMatch` dell'SMS). Testo assente con filtro = nessun match (fail-closed).
+        spec is Trigger.IntentReceived && event is TriggerEvent.IntentReceived ->
+            spec.action == event.action &&
+                (spec.extraMatch == null || event.text?.contains(spec.extraMatch, ignoreCase = true) == true)
+
         else -> false
     }
 

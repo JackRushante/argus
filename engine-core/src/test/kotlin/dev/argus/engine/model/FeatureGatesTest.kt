@@ -93,6 +93,8 @@ class FeatureGatesTest {
         // Trigger fisici (PhysicalTriggers08Test).
         FeatureGate.TRIGGER_NFC_TAG, FeatureGate.TRIGGER_NEXT_ALARM, FeatureGate.TRIGGER_APP_USAGE,
         FeatureGate.TRIGGER_SENSOR_SHAKE, FeatureGate.TRIGGER_SENSOR_FLIP_FACE_DOWN,
+        // Intent di altre app (IntentReceivedTest).
+        FeatureGate.TRIGGER_INTENT_RECEIVED,
         // Regole-intervallo (SpanPolicyTest, SpanEngineTest, DraftValidatorSpanTest).
         FeatureGate.EXIT,
     )

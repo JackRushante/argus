@@ -74,6 +74,9 @@ enum class FeatureGate(
     /** Trigger `user_mode_changed`. */
     TRIGGER_USER_MODE_CHANGED("user_mode_changed", enabled = true),
 
+    /** Trigger `intent_received`. */
+    TRIGGER_INTENT_RECEIVED("intent_received", enabled = true),
+
     /** Trigger `sensor` con `kind` = `shake`. */
     TRIGGER_SENSOR_SHAKE("sensor.shake", enabled = true),
 
@@ -171,6 +174,7 @@ object FeatureGates {
         is Trigger.NextAlarm -> FeatureGate.TRIGGER_NEXT_ALARM
         is Trigger.AppUsage -> FeatureGate.TRIGGER_APP_USAGE
         is Trigger.UserModeChanged -> FeatureGate.TRIGGER_USER_MODE_CHANGED
+        is Trigger.IntentReceived -> FeatureGate.TRIGGER_INTENT_RECEIVED
     }
 
     fun of(kind: SensorKind): FeatureGate? = when (kind) {

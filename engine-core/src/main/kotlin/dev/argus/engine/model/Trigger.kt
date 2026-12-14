@@ -271,6 +271,21 @@ sealed interface Trigger {
      */
     @Serializable @SerialName("user_mode_changed")
     data class UserModeChanged(val to: String? = null) : Trigger
+
+    /**
+     * Un'altra app (per esempio Gadgetbridge per un orologio Bangle.js) invia al telefono un intent in
+     * broadcast ([FeatureGate.TRIGGER_INTENT_RECEIVED]). [action] è la stringa esatta dell'intent;
+     * [extraKey] nomina UN extra il cui valore, se è un testo, un numero o un booleano, diventa il testo
+     * dell'evento (`trigger_field TEXT`); [extraMatch] filtra su quel testo (contiene, senza maiuscole,
+     * come `PhoneState.textMatch`) e vale solo con [extraKey]. Chiunque sul telefono può inviare il
+     * broadcast: il testo è esterno (non fidato) e il trigger non può avviare la shell.
+     */
+    @Serializable @SerialName("intent_received")
+    data class IntentReceived(
+        val action: String,
+        val extraKey: String? = null,
+        val extraMatch: String? = null,
+    ) : Trigger
 }
 
 /** One-shot = fira una volta e si auto-consuma: `at` assoluto o `afterMs` relativo (mai cron ricorrente). */

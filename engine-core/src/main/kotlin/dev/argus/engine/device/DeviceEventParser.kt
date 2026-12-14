@@ -4,6 +4,7 @@ import dev.argus.engine.model.AppEventKind
 import dev.argus.engine.model.AppPackagePolicy
 import dev.argus.engine.model.AudioOutputKind
 import dev.argus.engine.model.ConnState
+import dev.argus.engine.model.IntentTriggerPolicy
 import dev.argus.engine.model.MediaPlayState
 import dev.argus.engine.model.ModeKind
 import dev.argus.engine.model.ScreenEvent
@@ -115,6 +116,19 @@ class DeviceEventParser {
         return envelope(
             TriggerEvent.UserModeChanged(to, from, chained),
             "user_mode", from.orEmpty(), to, instant(atMillis), chained.toString(),
+        )
+    }
+
+    /**
+     * Intent in broadcast di un'altra app. [text] è già il testo dell'extra nominato dalla regola
+     * ([dev.argus.engine.model.IntentTriggerPolicy.extraText]), `null` se assente. `null` se l'azione non ha la
+     * forma ammessa (mai un valore inventato). Il testo entra nel digest dell'id, mai in chiaro.
+     */
+    fun intentReceived(action: String, text: String?, atMillis: Long): TriggerEnvelope? {
+        if (!IntentTriggerPolicy.validAction(action)) return null
+        return envelope(
+            TriggerEvent.IntentReceived(action, text),
+            "intent", action, text ?: "\u0000none", instant(atMillis),
         )
     }
 
