@@ -30,13 +30,13 @@ URL cannot be built yet.
 |---|---|
 | applicationId | `dev.argus` |
 | metadata file | `metadata/dev.argus.yml` |
-| version | `0.8.0` / base versionCode `23` (ABI split → 2301/2302/2303/2304) |
-| tag (v-prefixed) | `v0.8.0` |
-| build commit (full hash) | `e12f535889aee99a59d072a5db4cb3ecca7f75a7` |
+| version | `0.8.1` / base versionCode `24` (ABI split → 2401/2402/2403/2404) |
+| tag (v-prefixed) | `v0.8.1` |
+| build commit (full hash) | `a3f659001431c34f702f73d2fee4f00e3825ee5c` |
 | signing cert SHA-256 | `4c09633e64cf9876b0da682f5f259383af8d22742aadd93ef273b9f2c73cca6b` |
-| F-Droid release assets | `argus-2301.apk` … `argus-2304.apk` (pattern `argus-%c.apk`) |
-| artifact SHA-256 | `2301`: `f203e74394c421d424ca50dcb1446ea984b56c53aa0d4f628dc92a0765158935`; `2302`: `2aa9a257285d03fb036ef00250170b1e00940bc77f00d705afc46a64464cd60c`; `2303`: `5c70f246d8119b703a3cebb7ba0ea8a1a36ea0c33bde3d5954ff1ccb14b97af0`; `2304`: `b83a3b7a95e5cccbd71289aadc53364226b52e0a28a89b9655231e69788b1533` |
-| direct-download asset | none for v0.8.0; use the matching per-ABI APK (`argus-2302.apk` for arm64-v8a) |
+| F-Droid release assets | `argus-2401.apk` … `argus-2404.apk` (pattern `argus-%c.apk`) |
+| artifact SHA-256 | `2401`: `a5427bea75cf5cb071336200ed4af1827afa686b6e08c805d77a3505d4a39a31`; `2402`: `6ecf113be5c57af3c64b168a9e542ccd2145932c9a311c22feb173d83c9259dc`; `2403`: `2c1e5c5c790326daf33c45bb872223acc88fc1fe1030f8084a6b16a58bf77914`; `2404`: `0ccb20cbf684e904f507d18509662435f51ae8a631538a5a374bfcee6c346d39` |
+| direct-download asset | none for v0.8.1; use the matching per-ABI APK (`argus-2402.apk` for arm64-v8a) |
 | License (SPDX) | `GPL-3.0-only` |
 
 ### Reproducibility: baseline profile dropped (v0.2.4)
@@ -66,7 +66,7 @@ ABI. Mechanics:
 
 - `app/build.gradle.kts`: `splits.abi { isUniversalApk = false; include(...) }`, and
   a per-output `versionCode = 100 * base + {armeabi-v7a:1, arm64-v8a:2, x86:3, x86_64:4}`
-  → for the current base code 23: 2301/2302/2303/2304. A `-PargusAbi=<abi>` property restricts the build
+  → for the current base code 24: 2401/2402/2403/2404. A `-PargusAbi=<abi>` property restricts the build
   to a single split so F-Droid can build each ABI as its own build block byte-for-byte.
 - Recipe: **one `Builds:` block per ABI** (for v0.3.5: versionCode 1201-1204, each with
   `gradleprops: [argusAbi=<abi>]`), plus top-level `VercodeOperation: [100*%c+n]` so
