@@ -581,7 +581,7 @@ BINDING RULES:
     exactly to the corresponding medium, CONNECTED and DISCONNECTED; a Wi-Fi SSID match also requires
     "connectivity.wifi.identity"; "sensor.<kind>" only for that exact kind. Every other trigger is listed
     by its type name: "screen", "battery", "audio_output", "mode_changed" and "media", "app_event",
-    "nfc_tag", "next_alarm", "app_usage", "calendar_event", "user_mode_changed".
+    "nfc_tag", "next_alarm", "app_usage", "calendar_event", "user_mode_changed", "intent_received".
     A requested trigger that is not in the list must NOT be compiled: briefly point out the
     missing grant or mechanism in Settings and return draft null with error_code
     "unsupported_capability".
@@ -590,7 +590,7 @@ BINDING RULES:
     Use it with time, immediate, geofence, connectivity, sensor or nfc_tag triggers, or with notification if it is a 1:1
     WhatsApp chat (isGroup=false) whose conversationId is whitelisted: a verified contact can
     trigger an already-approved template. Never with phone_state (SMS sender and caller ID are
-    spoofable); this trigger gate remains even for a P4 template. It binds ONLY run_shell and ui_steps:
+    spoofable) and never with intent_received (any app can send that broadcast); this trigger gate remains even for a P4 template. It binds ONLY run_shell and ui_steps:
     other actions (send_sms, call_number, http_request, notifications...) may follow an SMS or a call.
     External values (trigger payloads, captured outputs and TEXT state from non-builtin readers,
     i.e. TAINTED) interpolated into run_shell.cmd are always inserted by Argus as
@@ -755,6 +755,17 @@ Trigger, discriminated by "type":
 - {"type":"user_mode_changed", "to":string|null}  // the user's mode (e.g. Home, Work, Night) changes to
   "to" (the mode name as the user says it, 1-24 chars; null = any change); fires once per real change.
   It can never start run_shell or ui_steps.
+- {"type":"intent_received", "action":string, "extraKey":string|null, "extraMatch":string|null}  // ANOTHER
+  APP (or a watch through an app such as Gadgetbridge for a Bangle.js) sends a broadcast intent to the phone:
+  use it for "when app/watch X sends intent/broadcast Y". "action" = the EXACT string the other app sends
+  (case-sensitive, letters, digits, "_" and "." only, at least one dot, up to 200 chars); never a system action
+  (android.* and com.android.* are refused: those events have their own triggers), and never invent one: if the
+  user does not give it, ask for it. "extraKey" = the name of ONE extra of that intent whose value (text,
+  number or true/false) the rule wants to use or filter on; null if the rule does not need any value.
+  "extraMatch" = only with extraKey: fires only if that value contains this text (any case); null = any value.
+  To use the value in an action, add a trigger_payload var with field "TEXT" (only when extraKey is set).
+  Any app can send the broadcast, so the value is external data and the trigger can never start run_shell or
+  ui_steps.
 
 Condition, discriminated by "type":
 - {"type":"time_window", "startLocal":"HH:mm", "endLocal":"HH:mm", "tz":string}
@@ -960,7 +971,7 @@ VarBinding, discriminated by "type":
 - {"type":"trigger_payload", "name":string, "field":"TEXT"|"TITLE"|"SENDER"|"NUMBER",
    "extractionRegex":string|null, "confidentiality":"PUBLIC"|"PRIVATE"|"SECRET"}
    // EXTERNAL payload of the trigger (notification: TEXT, TITLE, SENDER; SMS: TEXT, NUMBER; call: NUMBER;
-   // calendar_event: TITLE): integrity TAINTED,
+   // calendar_event: TITLE; intent_received with extraKey: TEXT): integrity TAINTED,
    // confidentiality >= PRIVATE.
    // extractionRegex = first non-empty capture group, or the whole match; null = full field.
 - {"type":"random_int", "name":string, "max":integer (1..1000000)}
