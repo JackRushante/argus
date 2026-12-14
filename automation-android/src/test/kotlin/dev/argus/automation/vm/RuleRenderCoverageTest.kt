@@ -435,7 +435,7 @@ class RuleRenderCoverageTest {
             "intent_received" to case(
                 v(
                     Trigger.IntentReceived("org.example.xyzwatch.PING", "xyzkey", "XYZ-match"),
-                    "action" to ms("`org.example.xyzwatch.PING`", m("is received", "arriva l'intent")),
+                    "action" to ms(m("`org.example.xyzwatch.PING`"), m("is received", "arriva l'intent")),
                     "extraKey" to ms(m("with xyzkey containing", "con xyzkey che contiene")),
                     "extraMatch" to ms(m("containing \"XYZ-match\"", "contiene «XYZ-match»")),
                 ),
