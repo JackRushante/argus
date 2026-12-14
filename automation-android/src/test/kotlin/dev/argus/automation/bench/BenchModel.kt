@@ -63,6 +63,8 @@ internal object BenchVocab {
         "app_event",
         // 0.8 scaffold: nel modello ma spenti (FeatureGates).
         "calendar_event", "nfc_tag", "next_alarm", "app_usage", "user_mode_changed",
+        // 0.8: l'intent di un'altra app.
+        "intent_received",
     )
 
     val ACTION_TYPES: Set<String> = setOf(

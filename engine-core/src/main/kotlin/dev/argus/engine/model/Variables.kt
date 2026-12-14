@@ -43,6 +43,9 @@ enum class ValueProvenance {
 
     /** 0.8: il titolo di un evento del calendario ([Trigger.CalendarEvent]); un invito lo scrive un altro. */
     CALENDAR,
+
+    /** 0.8: l'extra di un intent inviato da un'altra app ([Trigger.IntentReceived]); lo scrive chi invia. */
+    INTENT,
 }
 
 fun joinIntegrity(a: IntegrityLabel, b: IntegrityLabel): IntegrityLabel =
@@ -226,6 +229,7 @@ fun VarBinding.provenance(trigger: Trigger): Set<ValueProvenance> = when (this) 
                 setOf(ValueProvenance.PHONE)
         }
         is Trigger.CalendarEvent -> setOf(ValueProvenance.CALENDAR)
+        is Trigger.IntentReceived -> setOf(ValueProvenance.INTENT)
         else -> emptySet() // DraftValidator impedisce questa combinazione.
     }
 }

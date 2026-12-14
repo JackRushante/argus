@@ -158,7 +158,7 @@ class CliBridgeTransportTest {
             stateKeys = mapOf("dnd" to "off|priority|total", "ringer" to "normal|vibrate|silent"),
             // Tutto ciò che il probe può pubblicare, nel suo ordine: anche i trigger che il bridge non conosce.
             availableTriggers = listOf(
-                "time", "immediate", "manual", "user_mode_changed", "notification", "geofence",
+                "time", "immediate", "manual", "user_mode_changed", "intent_received", "notification", "geofence",
                 "phone_state.sms", "phone_state.call", "connectivity.wifi", "connectivity.wifi.identity",
                 "connectivity.bt", "connectivity.power", "sensor.significant_motion", "sensor.stationary_detect",
                 "sensor.motion_detect", "sensor.step_detector", "sensor.step_counter", "sensor.shake",

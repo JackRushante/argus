@@ -960,6 +960,23 @@ object ValidationMessages {
             "The comparison on a saved variable does not fit its type.",
             "Il confronto su una variabile salvata non è adatto al suo tipo.",
         ),
+        // 0.8: intent di altre app.
+        "intent_action_invalid" to t(
+            "The intent action is not valid: 1 to 200 characters among letters, digits, underscore and dots, with at least one dot.",
+            "L'azione dell'intent non è valida: da 1 a 200 caratteri tra lettere, cifre, trattino basso e punti, con almeno un punto.",
+        ),
+        "intent_action_system" to t(
+            "System actions (android.*, com.android.*) have their own triggers: here use the intent that another app sends.",
+            "Le azioni di sistema (android.*, com.android.*) hanno già i loro trigger: qui serve l'intent che invia un'altra app.",
+        ),
+        "intent_extra_key_invalid" to t(
+            "The extra name is not valid: 1 to 100 characters among letters, digits, underscore and dots.",
+            "Il nome dell'extra non è valido: da 1 a 100 caratteri tra lettere, cifre, trattino basso e punti.",
+        ),
+        "intent_extra_match_invalid" to t(
+            "The text filter of an intent needs the name of the extra it reads, and must not be empty or too long.",
+            "Il filtro sul testo di un intent richiede il nome dell'extra che legge e non può essere vuoto o troppo lungo.",
+        ),
         "user_mode_name_invalid" to t(
             "A mode name is written as is, 1 to 24 characters.",
             "Il nome di una modalità è scritto per intero, da 1 a 24 caratteri.",

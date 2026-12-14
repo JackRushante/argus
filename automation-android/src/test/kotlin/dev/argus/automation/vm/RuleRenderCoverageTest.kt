@@ -432,6 +432,20 @@ class RuleRenderCoverageTest {
                 v(Trigger.UserModeChanged("XYZ-mode"), "to" to ms("XYZ-mode")),
                 v(Trigger.UserModeChanged(), "to" to ms(m("the user mode changes", "cambia la modalità utente"))),
             ),
+            "intent_received" to case(
+                v(
+                    Trigger.IntentReceived("org.example.xyzwatch.PING", "xyzkey", "XYZ-match"),
+                    "action" to ms(m("`org.example.xyzwatch.PING`"), m("is received", "arriva l'intent")),
+                    "extraKey" to ms(m("with xyzkey containing", "con xyzkey che contiene")),
+                    "extraMatch" to ms(m("containing \"XYZ-match\"", "contiene «XYZ-match»")),
+                ),
+                v(
+                    Trigger.IntentReceived("org.example.xyzwatch.PONG", "xyzkey"),
+                    "action" to ms("`org.example.xyzwatch.PONG`"),
+                    "extraKey" to ms(m("(reads xyzkey)", "(legge xyzkey)")),
+                    "extraMatch" to none,
+                ),
+            ),
         )
         check("Trigger", Trigger.serializer(), cases) { trigger -> automation(trigger = trigger) }
     }

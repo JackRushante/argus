@@ -42,7 +42,8 @@ import dev.argus.engine.model.VarBinding
  *    `tagId` e passa a `resolveTag = true` (chi importa legge il proprio tag all'arm); `send_sms` e
  *    `call_number` perdono il numero; `send_intent` perde `data` e i valori degli extra. Le
  *    `secretHeaders`/`secretQuery` di `http_request` restano: portano nomi, non valori. Il trigger e le
- *    azioni di `exit` seguono le stesse regole. I validator di questi tipi devono rifiutare il vuoto.
+ *    azioni di `exit` seguono le stesse regole. `intent_received` resta com'è (azione, nome dell'extra e filtro
+ *    sul testo, come il filtro sul testo di un SMS). I validator di questi tipi devono rifiutare il vuoto.
  *
  * Tutte le azioni sono attraversate (if/while contengono condizioni e azioni annidate) e il `when` esaustivo fa fallire la compilazione
  * se un nuovo tipo viene aggiunto senza decidere cosa farne. I testi liberi (notifiche, comandi, URL)
@@ -126,6 +127,9 @@ object PersonalDataStripper {
         is Trigger.NextAlarm,
         is Trigger.AppUsage,
         is Trigger.UserModeChanged,
+        // 0.8: l'azione dell'intent e il nome dell'extra sono il criterio della regola (quello che l'altra app deve
+        // inviare); il filtro sul testo `extraMatch` resta come il `textMatch` di un SMS.
+        is Trigger.IntentReceived,
         -> trigger
     }
 

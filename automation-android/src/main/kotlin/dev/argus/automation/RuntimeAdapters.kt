@@ -444,6 +444,9 @@ class AndroidArmedAutomationRegistrar(
         // 0.8: la sorgente è UserModeSwitcher (schermata, riquadro, widget, set_user_mode): nessuna
         // registrazione OS, come l'avvio manuale.
         is Trigger.UserModeChanged -> registerBroadcastBacked(automation, trigger)
+
+        // 0.8: l'intent di un'altra app arriva al receiver dinamico della sentinella condivisa.
+        is Trigger.IntentReceived -> registerDeviceEvent(automation, trigger)
     }
 
     /** Orari e prossima sveglia: i due coordinatori (inizio e fine) si riallineano insieme. */

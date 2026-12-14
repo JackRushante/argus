@@ -489,6 +489,8 @@ class DraftValidator(
         }
         // 0.8: il titolo dell'evento (dato esterno: un invito lo scrive un altro).
         is Trigger.CalendarEvent -> setOf(TriggerField.TITLE)
+        // 0.8: il valore dell'extra nominato dalla regola (dato esterno: lo scrive chi invia l'intent).
+        is Trigger.IntentReceived -> if (trigger.extraKey != null) setOf(TriggerField.TEXT) else emptySet()
         else -> emptySet()
     }
 
@@ -1292,6 +1294,32 @@ class DraftValidator(
 
             // 0.8: modalità letterale (che esista lo controlla la revisione sul telefono).
             is Trigger.UserModeChanged -> trigger.to?.let { validateModeName(it, err) }
+
+            // 0.8: l'intent di un'altra app. L'azione è obbligatoria e non di sistema; il filtro sul testo
+            // ha senso solo con l'extra che lo porta.
+            is Trigger.IntentReceived -> {
+                if (!IntentTriggerPolicy.validActionShape(trigger.action))
+                    err(
+                        "intent_action_invalid",
+                        "Azione dell'intent: da 1 a ${IntentTriggerPolicy.MAX_ACTION_CHARS} caratteri fra " +
+                            "lettere, cifre, '_' e '.', con almeno un punto",
+                    )
+                else if (IntentTriggerPolicy.isSystemAction(trigger.action))
+                    err(
+                        "intent_action_system",
+                        "Le azioni di sistema (android.*, com.android.*) hanno già i loro trigger: " +
+                            "qui vale l'intent inviato da un'altra app",
+                    )
+                if (trigger.extraKey != null && !IntentTriggerPolicy.validExtraKey(trigger.extraKey))
+                    err(
+                        "intent_extra_key_invalid",
+                        "Nome dell'extra: da 1 a ${IntentTriggerPolicy.MAX_EXTRA_KEY_CHARS} caratteri fra " +
+                            "lettere, cifre, '_' e '.'",
+                    )
+                validateOptionalText(trigger.extraMatch, "intent_extra_match_invalid", err)
+                if (trigger.extraMatch != null && trigger.extraKey == null)
+                    err("intent_extra_match_invalid", "Il filtro sul testo vale solo con il nome di un extra")
+            }
         }
     }
 

@@ -59,6 +59,7 @@ fun iconFor(key: String): ImageVector = when (key) {
     "alarm" -> Icons.Rounded.Alarm
     "app_usage" -> Icons.Rounded.Timer
     "user_mode" -> Icons.Rounded.Person
+    "intent" -> Icons.Rounded.Download
     "ask" -> Icons.Rounded.QuestionAnswer
     "stored" -> Icons.Rounded.Save
     "reply" -> Icons.AutoMirrored.Rounded.Reply

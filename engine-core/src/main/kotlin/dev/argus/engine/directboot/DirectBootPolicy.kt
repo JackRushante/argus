@@ -88,6 +88,8 @@ object DirectBootPolicy {
         is Trigger.NextAlarm,
         is Trigger.AppUsage,
         is Trigger.UserModeChanged,
+        // Needs the foreground listener (a dynamic receiver) that is not there before unlock.
+        is Trigger.IntentReceived,
         -> false
         // Fire once on arming or by hand: nothing to do after a restart.
         is Trigger.Immediate,

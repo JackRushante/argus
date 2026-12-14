@@ -85,6 +85,15 @@ class DeviceEventIngress(
         parser.appUsage(pkg, previousMinutes, currentMinutes, atMillis)?.let { dispatcher.dispatch(it) }
     }
 
+    /**
+     * Un intent di un'altra app (0.8). [text] è il valore dell'extra [extraKey], già limitato; [atMillis] entra
+     * nell'id, quindi due intent uguali in istanti diversi sono due eventi. Un'azione di sistema o malformata
+     * non produce nulla.
+     */
+    suspend fun onIntentReceived(action: String, extraKey: String?, text: String?, atMillis: Long) {
+        parser.intentReceived(action, extraKey, text, atMillis)?.let { dispatcher.dispatch(it) }
+    }
+
     /** Il valore di partenza di [what]: nessun evento. Da chiamare prima di registrare il receiver. */
     fun setModeBaseline(what: ModeKind, value: String) {
         if (value in what.allowedValues) modes[what] = value else modes.remove(what)

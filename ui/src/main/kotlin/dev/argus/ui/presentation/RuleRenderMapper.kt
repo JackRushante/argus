@@ -394,6 +394,7 @@ object RuleRenderMapper {
         ValueProvenance.USER -> l.pick("your answer", "la tua risposta")
         ValueProvenance.NETWORK -> l.pick("web response", "risposta web")
         ValueProvenance.CALENDAR -> l.pick("calendar event", "evento del calendario")
+        ValueProvenance.INTENT -> l.pick("intent from another app", "intent di un'altra app")
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -423,6 +424,8 @@ object RuleRenderMapper {
         is Trigger.AppUsage -> "app_usage"
 
         is Trigger.UserModeChanged -> "user_mode"
+
+        is Trigger.IntentReceived -> "intent"
     }
 
     private fun triggerLine(t: Trigger, conversationLabels: Map<String, String>, l: RenderLanguage): String = when (t) {
@@ -451,6 +454,8 @@ object RuleRenderMapper {
         is Trigger.AppUsage -> Trigger08Render.appUsage(t, l)
 
         is Trigger.UserModeChanged -> Trigger08Render.userModeChanged(t, l)
+
+        is Trigger.IntentReceived -> Trigger08Render.intentReceived(t, l)
     }
 
     // 0.8 «Prova a secco»: le stesse rese dai tipi, una riga o un'azione alla volta (DryRunRenderMapper).

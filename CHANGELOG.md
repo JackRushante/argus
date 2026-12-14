@@ -2,6 +2,15 @@
 
 Release and engineering notes, newest first.
 
+## Unreleased
+
+### Added
+
+- New trigger `intent_received`: a rule fires when another app sends a broadcast intent, for example a Bangle.js
+  watch through Gadgetbridge (issue #45). You give the exact action and, optionally, one extra to read and a
+  text it must contain; the extra's value (text, number or true/false) is external data the rule can use. Any
+  app can send that broadcast, so a rule fired by it never starts shell or screen macros. Needs no permission.
+
 ## v0.8.0 (2026-11-17) — Spans, secrets, SMS and calls, new triggers, dry run; the fixes of a full audit
 
 This release closes the findings of a full code audit of 0.7.1 (prepared as 0.7.2, never released on its

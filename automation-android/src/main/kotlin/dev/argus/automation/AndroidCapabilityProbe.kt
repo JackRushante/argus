@@ -339,6 +339,8 @@ class AndroidCapabilityProbe internal constructor(
         add("manual")
         // 0.8: cambio di modalità utente, evento interno all'app (nessun grant).
         add("user_mode_changed")
+        // 0.8: l'intent di un'altra app, sempre armabile (receiver dinamico della sentinella, nessun permesso).
+        add("intent_received")
         if (state.notificationListenerGranted) add("notification")
         if (state.locationUsable) add("geofence")
         if (state.receiveSmsGranted) add("phone_state.sms")
@@ -540,6 +542,8 @@ class AndroidCapabilityProbe internal constructor(
             add(CapabilityIds.TRIGGER_MANUAL)
             // 0.8: valori conservati e modalità vivono nel database di Argus: nessun grant, sempre disponibili.
             addAll(STORED_MODE_CAPABILITIES)
+            // 0.8: intent_received: broadcast di altre app, nessun permesso e nessun Shizuku.
+            add(CapabilityIds.TRIGGER_INTENT_RECEIVED)
             // 0.8: le regole-intervallo tengono il loro stato nelle preferenze di Argus: nessun grant. Rimettere un
             // valore chiede, valore per valore, le capacità che servono a impostarlo (controllate alla fine).
             add(CapabilityIds.RULE_EXIT)
