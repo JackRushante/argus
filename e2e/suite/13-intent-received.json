@@ -1,0 +1,174 @@
+[
+ {
+  "id": "I01-intent-none-local_ui+audio_mode+display+launch",
+  "title": "Intent di un'altra app: l'azione e il testo dell'extra combaciano (evento sintetico) / azioni base",
+  "cond": "none",
+  "rule": {
+   "name": "I01-intent-none-local_ui+audio_mode+display+launch",
+   "trigger": {
+    "type": "intent_received",
+    "action": "dev.argus.e2e.WATCH_PING",
+    "extraKey": "msg",
+    "extraMatch": "aiuto"
+   },
+   "actions": [
+    {
+     "type": "show_notification",
+     "title": "e2e I01 {{RUN}}",
+     "text": "e2e body"
+    },
+    {
+     "type": "set_volume",
+     "stream": "MEDIA",
+     "level": 30
+    },
+    {
+     "type": "set_rotation",
+     "auto": true
+    },
+    {
+     "type": "set_timer",
+     "seconds": 600,
+     "label": "e2e fill",
+     "skipUi": true
+    }
+   ]
+  },
+  "expect": {
+   "load": "ok",
+   "run": "SUCCEEDED"
+  },
+  "fire": {
+   "payload": {
+    "text": "mi serve AIUTO ora"
+   }
+  },
+  "checks": [
+   {
+    "shell": "dumpsys notification --noredact | grep -c 'android.title=String (e2e I01 {{RUN}})'",
+    "matches": "^[1-9]",
+    "wait_s": 4
+   }
+  ],
+  "cleanup": [
+   "cmd media_session volume --stream 3 --set 7"
+  ]
+ },
+ {
+  "id": "I02-intent-true-device_control+network_out+radios+shell",
+  "title": "Intent di un'altra app / condizione vera / azioni privilegiate (mai la shell: qualunque app puo' inviare l'intent)",
+  "cond": "true",
+  "rule": {
+   "name": "I02-intent-true-device_control+network_out+radios+shell",
+   "trigger": {
+    "type": "intent_received",
+    "action": "dev.argus.e2e.WATCH_NET"
+   },
+   "actions": [
+    {
+     "type": "screenshot"
+    },
+    {
+     "type": "http_request",
+     "method": "GET",
+     "url": "https://example.com/"
+    },
+    {
+     "type": "set_wifi",
+     "on": true
+    },
+    {
+     "type": "write_setting",
+     "namespace": "GLOBAL",
+     "key": "e2e_marker",
+     "value": "83"
+    }
+   ],
+   "conditions": {
+    "type": "state_equals",
+    "key": "screen",
+    "op": "EQ",
+    "value": "on"
+   }
+  },
+  "expect": {
+   "load": "ok",
+   "run": "SUCCEEDED"
+  },
+  "needs": [
+   "internet"
+  ],
+  "pre": [
+   "settings delete global e2e_marker"
+  ],
+  "fire": {
+   "payload": {}
+  },
+  "checks": [
+   {
+    "shell": "settings get global e2e_marker",
+    "equals": "83",
+    "wait_s": 6
+   }
+  ],
+  "cleanup": [
+   "settings delete global e2e_marker",
+   "rm -rf /sdcard/Pictures/Argus"
+  ],
+  "per_config": {
+   "none": {
+    "expect": {
+     "load": {
+      "fail": {
+       "stage": "review",
+       "code": "capability_unavailable"
+      }
+     }
+    },
+    "checks": [],
+    "pre": [],
+    "cleanup": []
+   }
+  }
+ },
+ {
+  "id": "I03-intent-false-local_ui+screen_macro-refused",
+  "title": "Intent di un'altra app: una macro sullo schermo non puo' partire da un intent che invia un'altra app",
+  "cond": "false",
+  "rule": {
+   "name": "I03-intent-false-local_ui+screen_macro-refused",
+   "trigger": {
+    "type": "intent_received",
+    "action": "dev.argus.e2e.WATCH_MACRO"
+   },
+   "actions": [
+    {
+     "type": "vibrate",
+     "durationMs": 100
+    },
+    {
+     "type": "ui_steps",
+     "steps": [
+      {
+       "op": "home"
+      }
+     ]
+    }
+   ],
+   "conditions": {
+    "type": "state_equals",
+    "key": "screen",
+    "op": "EQ",
+    "value": "off"
+   }
+  },
+  "expect": {
+   "load": {
+    "fail": {
+     "stage": "review",
+     "code": "ui_steps_external_trigger"
+    }
+   }
+  }
+ }
+]
