@@ -135,6 +135,7 @@ object DryRunEvents {
             is Trigger.IntentReceived -> TriggerEvent.IntentReceived(
                 action = trigger.action,
                 text = if (trigger.extraKey != null) sample.text.ifEmpty { null } else null,
+                extraKey = trigger.extraKey,
             )
         }
     }

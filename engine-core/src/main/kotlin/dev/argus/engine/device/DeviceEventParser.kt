@@ -120,15 +120,17 @@ class DeviceEventParser {
     }
 
     /**
-     * Intent in broadcast di un'altra app. [text] è già il testo dell'extra nominato dalla regola
-     * ([dev.argus.engine.model.IntentTriggerPolicy.extraText]), `null` se assente. `null` se l'azione non ha la
-     * forma ammessa (mai un valore inventato). Il testo entra nel digest dell'id, mai in chiaro.
+     * Intent in broadcast di un'altra app. [text] è già il testo dell'extra [extraKey]
+     * ([dev.argus.engine.model.IntentTriggerPolicy.extraText]), `null` se assente. `null` se l'azione o il nome
+     * dell'extra non hanno la forma ammessa (mai un valore inventato). Il testo entra nel digest dell'id, mai in
+     * chiaro.
      */
-    fun intentReceived(action: String, text: String?, atMillis: Long): TriggerEnvelope? {
+    fun intentReceived(action: String, extraKey: String?, text: String?, atMillis: Long): TriggerEnvelope? {
         if (!IntentTriggerPolicy.validAction(action)) return null
+        if (extraKey != null && !IntentTriggerPolicy.validExtraKey(extraKey)) return null
         return envelope(
-            TriggerEvent.IntentReceived(action, text),
-            "intent", action, text ?: "\u0000none", instant(atMillis),
+            TriggerEvent.IntentReceived(action, text, extraKey),
+            "intent", action, extraKey ?: "\u0000none", text ?: "\u0000none", instant(atMillis),
         )
     }
 

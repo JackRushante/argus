@@ -156,6 +156,7 @@ object TriggerEnvelopeCodec {
             is TriggerEvent.IntentReceived -> {
                 put("type", "intent")
                 put("action", event.action)
+                put("extraKey", event.extraKey)
                 put("text", event.text)
             }
         }
@@ -245,6 +246,7 @@ object TriggerEnvelopeCodec {
             "intent" -> TriggerEvent.IntentReceived(
                 o.string("action") ?: return null,
                 o.string("text"),
+                o.string("extraKey"),
             )
             else -> null
         }

@@ -195,16 +195,29 @@ class IntentReceivedTest {
     }
 
     @Test
+    fun `the matcher pairs a rule only with the event read from its own extra`() {
+        val matcher = TriggerMatcher()
+        val onA = Trigger.IntentReceived(action, "a", "ok")
+        assertTrue(matcher.matches(onA, TriggerEvent.IntentReceived(action, "ok", "a")))
+        // Il testo di un altro extra non arriva a una regola che ne aspettava un altro.
+        assertFalse(matcher.matches(onA, TriggerEvent.IntentReceived(action, "ok", "b")))
+        assertFalse(matcher.matches(onA, TriggerEvent.IntentReceived(action, "ok", null)))
+        // Una regola senza extra non riceve l'evento dell'extra di un'altra.
+        assertTrue(matcher.matches(Trigger.IntentReceived(action), TriggerEvent.IntentReceived(action)))
+        assertFalse(matcher.matches(Trigger.IntentReceived(action), TriggerEvent.IntentReceived(action, "ok", "a")))
+    }
+
+    @Test
     fun `the text filter is a case-insensitive contains and fails closed without text`() {
         val matcher = TriggerMatcher()
         val trigger = Trigger.IntentReceived(action, "msg", "Aiuto")
-        assertTrue(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "mi serve AIUTO ora")))
-        assertTrue(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "aiuto")))
-        assertFalse(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "tutto bene")))
-        assertFalse(matcher.matches(trigger, TriggerEvent.IntentReceived(action, null)))
+        assertTrue(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "mi serve AIUTO ora", "msg")))
+        assertTrue(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "aiuto", "msg")))
+        assertFalse(matcher.matches(trigger, TriggerEvent.IntentReceived(action, "tutto bene", "msg")))
+        assertFalse(matcher.matches(trigger, TriggerEvent.IntentReceived(action, null, "msg")))
         // Senza filtro il testo non conta, assente o no.
-        assertTrue(matcher.matches(Trigger.IntentReceived(action, "msg"), TriggerEvent.IntentReceived(action, null)))
-        assertTrue(matcher.matches(Trigger.IntentReceived(action, "msg"), TriggerEvent.IntentReceived(action, "x")))
+        assertTrue(matcher.matches(Trigger.IntentReceived(action, "msg"), TriggerEvent.IntentReceived(action, null, "msg")))
+        assertTrue(matcher.matches(Trigger.IntentReceived(action, "msg"), TriggerEvent.IntentReceived(action, "x", "msg")))
     }
 
     // --- evento e codec ----------------------------------------------------------------------------
@@ -214,12 +227,16 @@ class IntentReceivedTest {
         val printed = TriggerEvent.IntentReceived(action, "segretissimo").toString()
         assertFalse("segretissimo" in printed, printed)
         assertTrue(action in printed)
-        assertEquals("IntentReceived(action=$action, text=null)", TriggerEvent.IntentReceived(action).toString())
+        assertEquals("IntentReceived(action=$action, extraKey=null, text=null)", TriggerEvent.IntentReceived(action).toString())
     }
 
     @Test
     fun `the envelope codec round trips with and without text and refuses a missing action`() {
-        listOf(TriggerEvent.IntentReceived(action, "ciao"), TriggerEvent.IntentReceived(action)).forEach { event ->
+        listOf(
+            TriggerEvent.IntentReceived(action, "ciao", "msg"),
+            TriggerEvent.IntentReceived(action, null, "msg"),
+            TriggerEvent.IntentReceived(action),
+        ).forEach { event ->
             val envelope = TriggerEnvelope(TriggerEventId("e"), event)
             assertEquals(envelope, TriggerEnvelopeCodec.decode(TriggerEnvelopeCodec.encode(envelope)))
         }
@@ -234,16 +251,19 @@ class IntentReceivedTest {
     @Test
     fun `the parser builds a stable envelope and refuses invalid or system actions`() {
         val parser = DeviceEventParser()
-        val first = assertNotNull(parser.intentReceived(action, "ciao", 1_000))
-        assertEquals(TriggerEvent.IntentReceived(action, "ciao"), first.event)
-        assertEquals(first.id, parser.intentReceived(action, "ciao", 1_000)?.id)
-        assertNotEquals(first.id, parser.intentReceived(action, "ciao", 1_001)?.id)
-        assertNotEquals(first.id, parser.intentReceived(action, "altro", 1_000)?.id)
-        assertNotEquals(first.id, parser.intentReceived(action, null, 1_000)?.id)
+        val first = assertNotNull(parser.intentReceived(action, "msg", "ciao", 1_000))
+        assertEquals(TriggerEvent.IntentReceived(action, "ciao", "msg"), first.event)
+        assertEquals(first.id, parser.intentReceived(action, "msg", "ciao", 1_000)?.id)
+        assertNotEquals(first.id, parser.intentReceived(action, "msg", "ciao", 1_001)?.id)
+        assertNotEquals(first.id, parser.intentReceived(action, "msg", "altro", 1_000)?.id)
+        assertNotEquals(first.id, parser.intentReceived(action, "msg", null, 1_000)?.id)
+        assertNotEquals(first.id, parser.intentReceived(action, "other", "ciao", 1_000)?.id)
+        assertNotEquals(first.id, parser.intentReceived(action, null, null, 1_000)?.id)
         assertFalse("ciao" in first.id.value)
-        assertNull(parser.intentReceived("android.intent.action.X", null, 1))
-        assertNull(parser.intentReceived("nodots", null, 1))
-        assertNull(parser.intentReceived("", null, 1))
+        assertNull(parser.intentReceived("android.intent.action.X", null, null, 1))
+        assertNull(parser.intentReceived("nodots", null, null, 1))
+        assertNull(parser.intentReceived("", null, null, 1))
+        assertNull(parser.intentReceived(action, "bad key", null, 1))
     }
 
     // --- sicurezza della shell ---------------------------------------------------------------------
@@ -365,12 +385,12 @@ class IntentReceivedTest {
             return completed to seen
         }
 
-        val (done, seen) = run(TriggerEvent.IntentReceived(action, "ciao"))
+        val (done, seen) = run(TriggerEvent.IntentReceived(action, "ciao", "msg"))
         assertTrue(done)
         assertEquals("Dice: ciao", assertIs<Action.ShowNotification>(seen.single().action).text)
         assertEquals(IntegrityLabel.TAINTED, seen.single().inputIntegrity)
 
-        val (doneWithout, seenWithout) = run(TriggerEvent.IntentReceived(action, null))
+        val (doneWithout, seenWithout) = run(TriggerEvent.IntentReceived(action, null, "msg"))
         assertFalse(doneWithout)
         assertEquals(emptyList(), seenWithout)
     }
