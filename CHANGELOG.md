@@ -2,7 +2,9 @@
 
 Release and engineering notes, newest first.
 
-## Unreleased
+## v0.8.1 (2026-12-14) — Intent trigger, newer libraries
+
+A small release: one new trigger and the libraries updated since 0.8.0. Rules and data stay as they are.
 
 ### Added
 
@@ -10,6 +12,12 @@ Release and engineering notes, newest first.
   watch through Gadgetbridge (issue #45). You give the exact action and, optionally, one extra to read and a
   text it must contain; the extra's value (text, number or true/false) is external data the rule can use. Any
   app can send that broadcast, so a rule fired by it never starts shell or screen macros. Needs no permission.
+
+### Libraries
+
+- Kotlin 2.5.0 (KSP 2.3.15), kotlinx-serialization 1.13.0, kotlinx-coroutines 1.11.0, Hilt 2.58, a newer
+  Compose BOM, core-ktx, Navigation and Room, OkHttp 5.4.0, re2j 1.9; for the build and the tests, Gradle 8.14.8,
+  JUnit 6.1.3 and Robolectric 4.18.1. The updates that need Android Gradle Plugin 9 wait for that migration.
 
 ## v0.8.0 (2026-11-17) — Spans, secrets, SMS and calls, new triggers, dry run; the fixes of a full audit
 
