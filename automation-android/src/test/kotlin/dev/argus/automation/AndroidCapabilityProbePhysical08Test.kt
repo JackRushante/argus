@@ -114,4 +114,12 @@ class AndroidCapabilityProbePhysical08Test {
         )
         assertTrue(mine.none { it in AndroidCapabilityProbe.NOT_YET_AVAILABLE_CAPABILITIES })
     }
+
+    @Test
+    fun `intent_received is always armable, needs no grant and is never blocked`() = runTest {
+        val bare = probe(state())
+        assertTrue(CapabilityIds.TRIGGER_INTENT_RECEIVED in bare.current().availableCapabilities)
+        assertTrue("intent_received" in bare.probe(DeviceState()).availableTriggers)
+        assertFalse(CapabilityIds.TRIGGER_INTENT_RECEIVED in AndroidCapabilityProbe.NOT_YET_AVAILABLE_CAPABILITIES)
+    }
 }

@@ -43,6 +43,7 @@ class AgentMessageSupportScaffold08Test {
         FeatureGate.CONDITION_STORED_COMPARE to "stored_compare",
         FeatureGate.CONDITION_USER_MODE_IS to "user_mode_is",
         FeatureGate.TRIGGER_USER_MODE_CHANGED to "user_mode_changed",
+        FeatureGate.TRIGGER_INTENT_RECEIVED to "intent_received",
         FeatureGate.ACTION_SET_STORED to "set_stored",
         FeatureGate.ACTION_SET_USER_MODE to "set_user_mode",
         FeatureGate.ACTION_ASK to "ask",

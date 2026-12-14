@@ -108,6 +108,9 @@ class PersonalDataStripper08Test {
             Trigger.NextAlarm(15),
             Trigger.AppUsage("com.example.game", 60),
             Trigger.UserModeChanged("lavoro"),
+            // L'azione, il nome dell'extra e il filtro sul testo restano (come il filtro di un SMS).
+            Trigger.IntentReceived("com.example.watch.PING", "msg", "aiuto"),
+            Trigger.IntentReceived("com.example.watch.PING"),
             Trigger.Sensor(SensorKind.SHAKE),
         )
         triggers.forEach { trigger -> assertEquals(draft(trigger = trigger), PersonalDataStripper.strip(draft(trigger = trigger))) }

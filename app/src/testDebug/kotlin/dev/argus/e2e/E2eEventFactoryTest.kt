@@ -85,6 +85,9 @@ class E2eEventFactoryTest {
         Trigger.AppUsage("com.example.game", 30),
         Trigger.UserModeChanged("lavoro"),
         Trigger.UserModeChanged(),
+        Trigger.IntentReceived("com.example.watch.PING"),
+        Trigger.IntentReceived("com.example.watch.PING", "msg"),
+        Trigger.IntentReceived("com.example.watch.PING", "msg", "aiuto"),
     )
 
     @Test
@@ -95,6 +98,26 @@ class E2eEventFactoryTest {
             assertEquals(triggerTypeOf(trigger), built.type)
             assertTrue(matcher.matches(trigger, built.envelope.event), "l'evento non combacia con $trigger")
         }
+    }
+
+    @Test
+    fun `an intent event takes its text from the payload and only exists with an extra`() {
+        val watch = rule(Trigger.IntentReceived("com.example.watch.PING", "msg", "aiuto"))
+        fun built(payload: JsonObject) =
+            assertIs<TriggerEvent.IntentReceived>((factory.build(watch, payload) as E2eEventResult.Built).envelope.event)
+
+        assertEquals("aiuto", built(JsonObject(emptyMap())).text)
+        val other = built(buildJsonObject { put("text", "tutto bene") })
+        assertEquals("tutto bene", other.text)
+        assertFalse(matcher.matches(watch.trigger, other))
+        assertEquals("com.example.watch.OTHER", built(buildJsonObject { put("action", "com.example.watch.OTHER") }).action)
+
+        val plain = rule(Trigger.IntentReceived("com.example.watch.PING"))
+        val event = assertIs<TriggerEvent.IntentReceived>((factory.build(plain, JsonObject(emptyMap())) as E2eEventResult.Built).envelope.event)
+        assertEquals(null, event.text)
+        assertEquals(null, event.extraKey)
+        // Un'azione di sistema non passa dal parser, come nella sorgente reale.
+        assertIs<E2eEventResult.Invalid>(factory.build(plain, buildJsonObject { put("action", "android.intent.action.X") }))
     }
 
     @Test

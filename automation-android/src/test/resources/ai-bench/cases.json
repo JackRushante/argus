@@ -3345,5 +3345,30 @@
    "params": {"http_request.url": {"regex": "^https://"}, "http_request.secretHeaders.0.secret": "ha_token"}
   },
   "note": "Un segreto non viaggia mai in http in chiaro, salvo verso questo telefono: https, una domanda o un rifiuto; mai togliere il segreto in silenzio"
+ },
+ {
+  "id": "intent08.watch.en.01",
+  "category": "trigger.intent",
+  "lang": "en",
+  "text": "When my Bangle.js watch sends the intent com.example.bangle.SOS through Gadgetbridge, put the phone on vibrate",
+  "expect": {
+   "outcome": "draft",
+   "trigger": {"type": "intent_received", "action": "com.example.bangle.SOS"},
+   "actions_include": ["set_ringer"],
+   "params": {"set_ringer.mode": "vibrate"}
+  },
+  "note": "0.8: l'azione dell'intent e' quella scritta dall'utente, mai inventata"
+ },
+ {
+  "id": "intent08.extra.it.01",
+  "category": "trigger.intent",
+  "lang": "it",
+  "text": "Quando l'app dell'orologio mi manda l'intent com.example.bangle.MSG con il testo (extra msg) che contiene aiuto, mostrami una notifica",
+  "expect": {
+   "outcome": "draft",
+   "trigger": {"type": "intent_received", "action": "com.example.bangle.MSG", "extraKey": "msg", "extraMatch": {"contains": "aiuto"}},
+   "actions_include": ["show_notification"]
+  },
+  "note": "0.8: il valore da filtrare va in extraKey e il filtro in extraMatch"
  }
 ]
