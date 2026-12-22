@@ -152,22 +152,22 @@ class GeofenceEventIngress(
     }
 
     /**
-     * Dopo un riavvio: i ricontrolli già dovuti si fanno subito, gli altri riprendono la loro sveglia (un
-     * riavvio del telefono le cancella). I DWELL di regole non più armate si dimenticano.
+     * Dopo un riavvio: gli id dei ricontrolli già dovuti, da fare subito con [onDwellDue]; gli altri riprendono la
+     * loro sveglia (un riavvio del telefono le cancella). I DWELL di regole non più armate si dimenticano.
      */
-    suspend fun recoverDwells(allowedIds: Set<AutomationId>): List<AutomationId> {
+    suspend fun resumeDwells(allowedIds: Set<AutomationId>): List<AutomationId> {
         val support = dwell ?: return emptyList()
-        val recovered = mutableListOf<AutomationId>()
+        val due = mutableListOf<AutomationId>()
         val pendings = mutex.withLock { support.store.all() }
         pendings.sortedBy { it.automationId.value }.forEach { pending ->
             val id = pending.automationId
             when {
                 id !in allowedIds -> forgetDwell(support, id)
-                pending.dueAtMillis <= support.nowMillis() -> if (onDwellDue(id)) recovered += id
+                pending.dueAtMillis <= support.nowMillis() -> due += id
                 else -> support.timer.schedule(id, pending.dueAtMillis)
             }
         }
-        return recovered
+        return due
     }
 
     /** Toglie i DWELL in attesa delle regole non più armate (a ogni reconcile, senza consegne). */

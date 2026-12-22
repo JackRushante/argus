@@ -1,5 +1,6 @@
 package dev.argus.automation.geofence
 
+import dev.argus.automation.RecoveryLauncher
 import dev.argus.automation.CurrentLocationProvider
 import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.Automation
@@ -220,6 +221,7 @@ data class GeofenceReconcileReport(
     val unregistered: List<AutomationId> = emptyList(),
     val failed: List<AutomationId> = emptyList(),
     val cleanupFailed: List<AutomationId> = emptyList(),
+    /** Regole con un bordo recuperato; se i recuperi partono in background, quelle di cui è partito. */
     val recovered: List<AutomationId> = emptyList(),
     /** Regole il cui ultimo stato noto e' stato dimenticato perche' al riavvio la posizione era ignota. */
     val markedUnknown: List<AutomationId> = emptyList(),
@@ -254,7 +256,13 @@ object AssumeLapsedGeofenceContinuity : GeofenceContinuity {
     override fun markRegistered() = Unit
 }
 
-/** Single-writer che mantiene Room, stato locale e LocationManager coerenti. */
+/**
+ * Single-writer che mantiene Room, stato locale e LocationManager coerenti.
+ *
+ * I recuperi (bordi lasciati a metà o persi) eseguono il programma della regola, che può durare ore: sotto il [mutex]
+ * si decide soltanto quali fare, poi partono fuori, uno per regola, con [recoveryLauncher] (0.8.2). Prima una regola
+ * con un'attesa bloccava l'accensione e lo spegnimento di tutte le altre. Senza launcher si eseguono in linea.
+ */
 class GeofenceCoordinator(
     private val store: AutomationStore,
     private val state: GeofenceStateStore,
@@ -262,14 +270,42 @@ class GeofenceCoordinator(
     private val currentLocation: CurrentLocationProvider? = null,
     private val ingress: GeofenceEventIngress? = null,
     private val continuity: GeofenceContinuity = AssumeLapsedGeofenceContinuity,
+    private val recoveryLauncher: RecoveryLauncher? = null,
 ) : GeofenceTriggerRuntime {
     private val mutex = Mutex()
+
+    /** I passi di recupero di una regola, in ordine; ognuno dice se ha consegnato qualcosa. */
+    private class Recoveries {
+        val byRule = linkedMapOf<AutomationId, MutableList<suspend () -> Boolean>>()
+        operator fun contains(id: AutomationId): Boolean = id in byRule
+        fun add(id: AutomationId, step: suspend () -> Boolean) {
+            byRule.getOrPut(id) { mutableListOf() } += step
+        }
+    }
 
     suspend fun reconcile(): GeofenceReconcileReport = reconcile(false)
 
     override suspend fun reconcile(
         recreateOsRegistrations: Boolean,
-    ): GeofenceReconcileReport = mutex.withLock {
+    ): GeofenceReconcileReport {
+        val recoveries = Recoveries()
+        val report = mutex.withLock { reconcileLocked(recreateOsRegistrations, recoveries) }
+        val recovered = mutableListOf<AutomationId>()
+        recoveries.byRule.forEach { (id, steps) ->
+            if (recoveryLauncher != null) {
+                recoveryLauncher.launch { steps.forEach { step -> step() } }
+                recovered += id
+            } else if (steps.map { step -> step() }.any { it }) {
+                recovered += id
+            }
+        }
+        return report.copy(recovered = recovered)
+    }
+
+    private suspend fun reconcileLocked(
+        recreateOsRegistrations: Boolean,
+        recoveries: Recoveries,
+    ): GeofenceReconcileReport {
         val desired = store.armed()
             .filter { it.listenedTrigger<Trigger.Geofence>() != null }
             .associateBy { it.id }
@@ -277,7 +313,6 @@ class GeofenceCoordinator(
         val unregistered = mutableListOf<AutomationId>()
         val failed = mutableListOf<AutomationId>()
         val cleanupFailed = mutableListOf<AutomationId>()
-        val recovered = mutableListOf<AutomationId>()
 
         state.knownIds().sortedBy { it.value }.forEach { id ->
             if (id !in desired) {
@@ -326,13 +361,15 @@ class GeofenceCoordinator(
         }
 
         if (recreateOsRegistrations && ingress != null) {
-            recovered += ingress.recoverPending(desired.keys)
+            desired.keys.sortedBy { it.value }.filter { state.get(it)?.pendingTransition != null }.forEach { id ->
+                recoveries.add(id) { ingress.recoverPending(setOf(id)).isNotEmpty() }
+            }
             // 0.8: i DWELL in attesa sopravvivono al riavvio: quelli dovuti si ricontrollano ora.
-            recovered += ingress.recoverDwells(desired.keys)
+            ingress.resumeDwells(desired.keys).forEach { id -> recoveries.add(id) { ingress.onDwellDue(id) } }
         }
         ingress?.pruneDwells(desired.keys)
         val recoveryCandidates = desired.values.filter { automation ->
-            automation.id !in failed && state.get(automation.id)?.lastTransition != null
+            automation.id !in failed && state.get(automation.id)?.lastKnown() != null
         }
         val markedUnknown = mutableListOf<AutomationId>()
         // Recupero e «dimentica l'ultimo stato» servono solo se le fence del sistema possono essere
@@ -343,6 +380,12 @@ class GeofenceCoordinator(
             continuity.registrationsMayHaveLapsed()
         }.getOrDefault(true)
         var continuityRestored = recreateOsRegistrations && failed.isEmpty()
+        // Un passo messo in coda dietro a un altro recupero vale solo quando quello finisce: se il processo muore
+        // prima, il prossimo avvio deve rifare questo giro.
+        fun after(id: AutomationId, step: suspend () -> Boolean) {
+            if (id in recoveries) continuityRestored = false
+            recoveries.add(id, step)
+        }
         if (lapsed && recoveryCandidates.isNotEmpty() && currentLocation != null) {
             val location = try {
                 currentLocation.current()
@@ -360,7 +403,15 @@ class GeofenceCoordinator(
                 recoveryCandidates.sortedBy { it.id.value }.forEach { automation ->
                     val persisted = state.get(automation.id) ?: return@forEach
                     try {
-                        state.markUnknown(automation.id, persisted.approvalFingerprint)
+                        if (automation.id in recoveries) {
+                            // Prima il bordo già accettato: consegnandolo tornerebbe a essere lo stato noto.
+                            after(automation.id) {
+                                state.markUnknown(automation.id, persisted.approvalFingerprint)
+                                false
+                            }
+                        } else {
+                            state.markUnknown(automation.id, persisted.approvalFingerprint)
+                        }
                         markedUnknown += automation.id
                     } catch (error: CancellationException) {
                         throw error
@@ -381,7 +432,8 @@ class GeofenceCoordinator(
                     )
                     // Il fix one-shot può essere meno accurato del motore geofence. Non creare
                     // un bordo artificiale vicino alla circonferenza: lì aspettiamo il framework.
-                    val detected = when (persisted.lastTransition) {
+                    val lastKnown = persisted.lastKnown()
+                    val detected = when (lastKnown) {
                         Transition.ENTER -> Transition.EXIT.takeIf {
                             distance > trigger.radiusM + RECOVERY_HYSTERESIS_METERS
                         }
@@ -393,13 +445,11 @@ class GeofenceCoordinator(
                     }
                     // UNKNOWN segue la semantica nativa: ENTER iniziale sì, EXIT iniziale no.
                     // Qui recuperiamo solo un bordo realmente perso rispetto allo stato noto.
-                    if (detected != null && persisted.lastTransition != detected &&
-                        ingress.onTransition(
-                            automation.id,
-                            persisted.approvalFingerprint,
-                            detected,
-                        )
-                    ) recovered += automation.id
+                    if (detected != null && lastKnown != detected) {
+                        after(automation.id) {
+                            ingress.onTransition(automation.id, persisted.approvalFingerprint, detected)
+                        }
+                    }
                 }
             }
         }
@@ -413,16 +463,18 @@ class GeofenceCoordinator(
             }
         }
 
-        GeofenceReconcileReport(
+        return GeofenceReconcileReport(
             requiredBy = desired.keys.sortedBy { it.value },
             registered = registered,
             unregistered = unregistered,
             failed = failed.distinct(),
             cleanupFailed = cleanupFailed,
-            recovered = recovered.distinct(),
             markedUnknown = markedUnknown,
         )
     }
+
+    /** L'ultimo bordo accettato, anche se la sua consegna è rimasta a metà. */
+    private fun PersistedGeofenceRegistration.lastKnown(): Transition? = pendingTransition ?: lastTransition
 
     private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val earthRadiusM = 6_371_000.0

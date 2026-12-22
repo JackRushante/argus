@@ -1557,6 +1557,7 @@ object ArgusModule {
         backend: GeofenceBackend,
         location: CurrentLocationProvider,
         ingress: GeofenceEventIngress,
+        launcher: ReceiverWorkLauncher,
     ): GeofenceCoordinator = GeofenceCoordinator(
         store,
         state,
@@ -1564,6 +1565,7 @@ object ArgusModule {
         location,
         ingress,
         continuity = AndroidGeofenceContinuity(context),
+        recoveryLauncher = RecoveryLauncher { block -> launcher.launch("geofence_recovery", block) },
     )
 
     @Provides
