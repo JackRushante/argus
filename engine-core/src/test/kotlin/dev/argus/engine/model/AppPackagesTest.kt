@@ -136,4 +136,19 @@ class AppPackagesTest {
 
         assertSame(actions[3], replaced.actions[3])
     }
+
+    @Test
+    fun `apps named at the end of a span rule are listed and replaceable`() {
+        val exit = ExitSpec(Trigger.AppEvent(youtube, AppEventKind.CLOSED), actions = listOf(Action.LaunchApp(chrome)))
+        val start = listOf<Action>(Action.LaunchApp("com.example.a"))
+
+        assertEquals(
+            listOf("com.example.a", youtube, chrome),
+            AppPackages.packagesToCheck(Trigger.Immediate, start, exit),
+        )
+        val replaced = AppPackages.replace(Trigger.Immediate, start, 2, "org.example.browser", exit)
+        assertEquals(listOf(Action.LaunchApp("org.example.browser")), replaced?.exit?.actions)
+        assertEquals(start, replaced?.actions)
+        assertEquals(exit.trigger, replaced?.exit?.trigger)
+    }
 }

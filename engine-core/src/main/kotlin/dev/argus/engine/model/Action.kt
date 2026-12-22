@@ -13,6 +13,9 @@ import kotlinx.serialization.encoding.Encoder
 
 enum class DndMode { OFF, PRIORITY, TOTAL }
 enum class ActionTier { DETERMINISTIC, GENERATIVE }
+/** Estrattori integrati di `copy_to_clipboard`, senza AI. */
+@Serializable
+enum class ClipboardExtract { OTP }
 
 /**
  * Modalità tema di [Action.SetDarkMode]. Enum CHIUSO: mappato 1:1 sull'argomento di
@@ -256,7 +259,12 @@ sealed interface Action {
      *  ridotto al primo capture group di una regex RE2 lineare (P2-3, OTP). Estrazione
      *  DETERMINISTICA: il testo non lascia mai il telefono. */
     @Serializable @SerialName(ActionTypeIds.COPY_TO_CLIPBOARD)
-    data class CopyToClipboard(val extractionRegex: String? = null) : Action
+    data class CopyToClipboard(
+        val extractionRegex: String? = null,
+        /** 0.8.2: estrattore integrato al posto della regex; con [ClipboardExtract.OTP] la regex è null. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val extract: ClipboardExtract? = null,
+    ) : Action
 
     /** Copia negli appunti una stringa LETTERALE approvata. A differenza di [CopyToClipboard] non
      *  dipende dal trigger (nessun payload testuale richiesto): il campo [text] è il testo da

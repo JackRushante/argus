@@ -205,6 +205,9 @@ object ProviderCatalog {
                 // Compile con `output_config.format` json_schema: il ragionamento resta libero (la grammatica
                 // vale solo per l'output finale). Un tool forzato lo salterebbe, e i modelli più recenti lo rifiutano.
                 structuredOutput = StructuredOutputMode.OUTPUT_CONFIG,
+                // Per lo stesso motivo anche la risposta ai messaggi offre il tool senza forzarlo: Opus e
+                // Sonnet 5.5/5.6 e Fable 5.1/5.2 rispondono 400 a `tool_choice` `tool`/`any`.
+                forceToolChoiceAuto = true,
             ),
             costTracked = true,
             // Le voci dei modelli non più suggeriti restano: chi li ha già configurati conserva la stima del costo.

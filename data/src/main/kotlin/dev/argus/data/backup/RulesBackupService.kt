@@ -1,5 +1,6 @@
 package dev.argus.data.backup
 
+import dev.argus.engine.model.StateValueType
 import android.net.Uri
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.AutomationStatus
@@ -350,11 +351,14 @@ class RulesBackupService(
     private suspend fun restoreState(fileState: BackupState, restore: StateRestore) {
         val target = state ?: return
         if (restore == StateRestore.NONE || fileState.isEmpty) return
-        val restored = if (restore == StateRestore.TRUSTED_LABELS) {
-            fileState
-        } else {
-            fileState.copy(values = fileState.values.map { it.copy(integrity = IntegrityLabel.TAINTED) })
-        }
+        // La passphrase dice chi può aprire il file, non chi ha scritto i testi: un testo è sempre dato esterno.
+        // Numeri e sì/no di un backup cifrato tengono la loro etichetta.
+        val restored = fileState.copy(
+            values = fileState.values.map { value ->
+                if (restore == StateRestore.TRUSTED_LABELS && value.type != StateValueType.TEXT) value
+                else value.copy(integrity = IntegrityLabel.TAINTED)
+            },
+        )
         try {
             target.restore(restored)
         } catch (error: CancellationException) {

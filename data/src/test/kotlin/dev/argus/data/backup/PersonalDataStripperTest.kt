@@ -297,4 +297,21 @@ class PersonalDataStripperTest {
 
         assertEquals(once, PersonalDataStripper.strip(once))
     }
+
+    @Test
+    fun `fields to complete include the end of a span rule`() {
+        val draft = dev.argus.engine.model.AutomationDraft(
+            "x",
+            dev.argus.engine.model.Trigger.Immediate,
+            emptyList(),
+            exit = dev.argus.engine.model.ExitSpec(
+                dev.argus.engine.model.Trigger.Notification(
+                    "com.whatsapp",
+                    conversationId = PersonalDataStripper.REMOVED_TEXT,
+                ),
+            ),
+        )
+
+        kotlin.test.assertEquals(setOf(FieldToComplete.CHAT), FieldsToComplete.of(draft))
+    }
 }

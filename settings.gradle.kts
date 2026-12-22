@@ -12,7 +12,7 @@ dependencyResolutionManagement {
 
 // Niente foojay-resolver: lo scanner F-Droid lo blocca (scarica JDK da un servizio
 // remoto a build-time). I moduli fissano il jvmTarget 17 esplicito e usano il JDK
-// già presente (F-Droid builda con JDK 17).
+// già presente (F-Droid builda con JDK 21).
 
 rootProject.name = "argus"
 include("engine-core", "ui", "app", "data")

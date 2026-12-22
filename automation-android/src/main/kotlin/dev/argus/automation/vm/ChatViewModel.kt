@@ -236,10 +236,14 @@ class ChatViewModel @Inject constructor(
         requestGeneration += 1
         sendJob?.cancel()
         sendJob = null
-        editContext = null
+        // La modifica resta aperta e il testo torna nel campo; il chiarimento in sospeso invece si chiude,
+        // altrimenti la prossima richiesta partirebbe come risposta alla vecchia domanda.
+        val restored = listOfNotNull(clarificationContext?.originalPrompt, lastPrompt).joinToString(" ")
+        clarificationContext = null
         turnErrorCode = null
         mutableState.update {
             it.copy(
+                input = it.input.ifBlank { restored.take(CompileLimits.MAX_INPUT_CHARS) },
                 sending = false,
                 sendingElapsedSec = null,
                 sendingTimeoutSec = null,
@@ -954,10 +958,13 @@ internal fun chatErrorForCode(
     language: RenderLanguage,
     providerMessage: String? = null,
 ): ChatError {
+    val detailMessage = providerMessage?.takeIf { it.isNotBlank() }
     HTTP_META.matchEntire(code)?.let { match ->
         return when (val status = match.groupValues[1].toInt()) {
-            401, 403 -> ChatError.Auth
-            402 -> ChatError.Budget
+            401 -> ChatError.Auth
+            // Il transport lascia «403» solo alla moderazione: la chiave rifiutata arriva come `bridge_auth`.
+            403 -> ChatError.Moderation(detailMessage)
+            402 -> ChatError.ProviderCredit(detailMessage)
             429 -> ChatError.RateLimit
             in 500..599 -> ChatError.ServiceUnavailable(status)
             in 400..499 -> ChatError.ServerRejected(status, providerMessage?.takeIf { it.isNotBlank() })
@@ -968,7 +975,8 @@ internal fun chatErrorForCode(
         "bridge_timeout" -> ChatError.Timeout
         "bridge_network" -> ChatError.BridgeUnreachable
         "bridge_auth" -> ChatError.Auth
-        "bridge_budget", "budget_exceeded", "budget_unpriced_model" -> ChatError.Budget
+        "bridge_budget" -> ChatError.ProviderCredit(detailMessage)
+        "budget_exceeded", "budget_unpriced_model" -> ChatError.Budget
         "bridge_rate_limit" -> ChatError.RateLimit
         "bridge_configuration" -> ChatError.NotConfigured
         CompileMetaError.OUTPUT_TRUNCATED -> ChatError.OutputTruncated

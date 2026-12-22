@@ -739,7 +739,9 @@ Trigger, discriminated by "type":
 - {"type":"app_event", "pkg":string, "event":"OPENED"|"CLOSED"}  // an app comes to the foreground / leaves it
   (pkg = the exact package, from installed_app_candidates; opening and closing are two rules, see rule 17)
 - {"type":"nfc_tag", "tagId":"", "resolveTag":true}  // the user touches an NFC tag with the phone unlocked.
-  ALWAYS exactly this: Argus reads the tag when the rule is armed; never write a tag id.
+  ALWAYS exactly this: Argus reads the tag when the rule is armed; never write a tag id. Only as the
+  start trigger: never as the trigger of "exit" (a tag cannot be read for the end), except to keep an
+  end tag id already present in the rule you are editing.
 - {"type":"next_alarm", "offsetMinutes":integer 0..180}  // that many minutes before the phone's next alarm
   (0 = when it rings), once per alarm. Not with run_shell or ui_steps (any app can set an alarm).
 - {"type":"app_usage", "pkg":string, "minutes":integer 1..1440}  // today's time in the app reaches minutes,
@@ -825,8 +827,10 @@ Action, discriminated by "type":
   // set_brightness (write_setting screen_brightness only if set_brightness is not available); media
   // keys are media_control. Never invent cmd/svc subcommands that do not exist.
 - {"type":"copy_to_clipboard", "extractionRegex":string|null (deterministic regex: copies the
-   first capture group — or the whole match — from the trigger SMS/notification text; null = full
-   text; for OTPs use "(?:^|[^+0-9])([0-9]{4,8})(?:[^0-9]|${'$'})")}
+  first capture group, or the whole match, from the trigger SMS/notification text; null = full
+  text), "extract":"OTP" (optional)}  // for one-time / verification codes ALWAYS use
+  {"type":"copy_to_clipboard","extractionRegex":null,"extract":"OTP"}: Argus recognises the code itself and
+  copies nothing when there is none, so do not add a textMatch for the word "code" unless the user asks for it
 - {"type":"copy_text", "text":string}  // copies a LITERAL approved string to the clipboard; unlike
   copy_to_clipboard it needs no textual trigger. text supports ${'$'}{var} interpolation
 - {"type":"set_stored", "key":string, "op":"SET"|"INCREMENT"|"TOGGLE"|"CLEAR", "value":string|null,

@@ -49,6 +49,53 @@ class OpenAICompatTransportTest {
     @BeforeTest fun setUp() { server = MockWebServer().apply { start() } }
     @AfterTest fun tearDown() { runCatching { server.shutdown() } }
 
+    @Test fun `openai models that reason by default send reasoning_effort none with function tools`(): Unit = runBlocking {
+        val expected = mapOf("gpt-6-luna" to "none", "gpt-5.5" to "none", "gpt-5-mini" to null)
+        for ((model, effort) in expected) {
+            server.enqueue(jsonResponse(
+                """{"model":"$model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}""",
+            ))
+
+            transport(ProviderId.OPENAI, model = model)
+                .act(fireContext(), "rispondi", listOf("notification"), listOf("whatsapp_reply"))
+
+            val body = Json.parseToJsonElement(
+                assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8(),
+            ).jsonObject
+            assertEquals(effort, body["reasoning_effort"]?.jsonPrimitive?.content, model)
+        }
+    }
+
+    @Test fun `openrouter errors in a 200, moderation 403 and the renamed web search counter`(): Unit = runBlocking {
+        val t = transport(ProviderId.OPENROUTER, model = "openai/gpt-5.5")
+        suspend fun failure(): TransportException = assertFailsWith<TransportException> {
+            t.act(fireContext(), "rispondi", listOf("notification"), listOf("whatsapp_reply"))
+        }
+
+        server.enqueue(jsonResponse("""{"error":{"code":402,"message":"Insufficient credits"}}"""))
+        val credit = failure()
+        assertEquals(TransportErrorKind.BUDGET, credit.kind)
+        assertEquals("Insufficient credits", credit.providerMessage)
+
+        server.enqueue(
+            jsonResponse("""{"error":{"code":403,"message":"flagged","metadata":{"reasons":["x"],"flagged_input":"ciao"}}}""")
+                .setResponseCode(403),
+        )
+        val moderation = failure()
+        assertEquals(TransportErrorKind.HTTP, moderation.kind)
+        assertEquals(403, moderation.statusCode)
+
+        server.enqueue(jsonResponse("""{"error":{"code":403,"message":"Forbidden"}}""").setResponseCode(403))
+        assertEquals(TransportErrorKind.AUTH, failure().kind)
+
+        server.enqueue(jsonResponse(
+            """{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],
+               "usage":{"prompt_tokens":1,"completion_tokens":1,"server_tool_use_details":{"web_search_requests":2}}}""",
+        ))
+        val result = t.act(fireContext(), "rispondi", listOf("notification"), listOf("whatsapp_reply"))
+        assertEquals(2, result.usage?.webSearches)
+    }
+
     private fun transport(
         providerId: ProviderId,
         model: String? = null,

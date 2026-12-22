@@ -31,6 +31,10 @@
     <string name="provider_key_required_hint">Obbligatoria.</string>
     <string name="provider_key_optional_hint">Opzionale per endpoint senza autenticazione.</string>
     <string name="provider_key_origin_changed_hint">Nuovo indirizzo del server: salvando, la chiave salvata viene tolta. Inseriscila di nuovo se il nuovo server la richiede.</string>
+    <string name="detail_otp_upgrade_text">Questa regola cerca il codice con un modello che copia il primo numero che trova. Argus sa riconoscere il codice da solo.</string>
+    <string name="detail_otp_upgrade_action">Usa il nuovo riconoscimento del codice</string>
+    <string name="provider_key_remove_title">Rimuovere la chiave API?</string>
+    <string name="provider_key_remove_body">La chiave salvata viene cancellata dal telefono. Per usare ancora questo provider dovrai incollarla di nuovo.</string>
     <string name="provider_key_remove">Rimuovi chiave</string>
     <string name="provider_reasoning_label">Ragionamento per richiesta</string>
     <string name="provider_reasoning_default">Predefinito server</string>
@@ -73,6 +77,8 @@
     <string name="rule_live_confirm">conferma live</string>
     <string name="rule_section_when">QUANDO</string>
     <string name="rule_section_only_if">SOLO SE</string>
+    <string name="rule_section_confirm">CONFERMA</string>
+    <string name="rule_section_end">FINE</string>
     <string name="rule_section_then">ALLORA</string>
     <string name="rule_section_variables">VARIABILI</string>
     <string name="rule_var_value_label">valore</string>
@@ -98,9 +104,11 @@
     <string name="chat_error_malformed">La risposta non conteneva una regola valida. Riprova o riformula.</string>
     <string name="chat_error_auth">Chiave API rifiutata dal servizio: controllala in Sistema.</string>
     <string name="chat_error_budget">Limite di spesa raggiunto: modificalo in Sistema.</string>
+    <string name="chat_error_provider_credit">Credito del provider AI esaurito: ricaricalo sul sito del provider.</string>
+    <string name="chat_error_moderation">Il provider AI ha bloccato il contenuto (moderazione). Riformula la richiesta.</string>
     <string name="chat_error_rate_limit">Il servizio è sovraccarico (troppe richieste): riprova tra poco.</string>
     <string name="chat_error_output_truncated">La risposta del modello è stata tagliata (limite di lunghezza). Riprova o usa un modello con più spazio.</string>
-    <string name="chat_error_context_truncated">Il server ha tagliato le istruzioni: il contesto del modello è troppo piccolo. Servono almeno circa 16.000 token (per Ollama: OLLAMA_CONTEXT_LENGTH).</string>
+    <string name="chat_error_context_truncated">Il server ha tagliato le istruzioni: il contesto del modello è troppo piccolo. Servono almeno circa 24.000 token (meglio 32.000; per Ollama: OLLAMA_CONTEXT_LENGTH).</string>
     <string name="chat_error_server_rejected">Il server ha rifiutato la richiesta (HTTP %1$d). Spesso il contesto del modello è troppo piccolo.</string>
     <string name="chat_error_server_rejected_message">Il server ha rifiutato la richiesta (HTTP %1$d): %2$s</string>
     <string name="chat_error_service_unavailable">Il servizio non è disponibile in questo momento (HTTP %1$d). Riprova più tardi.</string>
@@ -622,10 +630,10 @@
     <string name="app51_settings_usage_ok">concesso: le regole possono reagire all\'apertura e alla chiusura di un\'app</string>
     <string name="app51_settings_usage_warn">non concesso: le regole che reagiscono all\'apertura o alla chiusura di un\'app non possono partire. Con Shizuku o root basta \"Concedi i permessi permanenti\"</string>
     <string name="ai51_local_presets_label">Server locale</string>
-    <string name="ai51_local_note">Argus ha bisogno di un contesto di circa 16.000 token. Un modello locale può impiegare fino a 3 minuti per rispondere; per uno più lento, aumenta il Tempo massimo di risposta in Sistema.</string>
-    <string name="ai51_local_hint_ollama">Ollama: imposta OLLAMA_CONTEXT_LENGTH ad almeno 16384.</string>
-    <string name="ai51_local_hint_lmstudio">LM Studio: carica il modello con una lunghezza di contesto di almeno 16384.</string>
-    <string name="ai51_local_hint_llamacpp">llama.cpp: avvia il server con -c 16384 o più.</string>
+    <string name="ai51_local_note">Argus ha bisogno di un contesto di 24.000-32.000 token. Un modello locale può impiegare fino a 3 minuti per rispondere; per uno più lento, aumenta il Tempo massimo di risposta in Sistema.</string>
+    <string name="ai51_local_hint_ollama">Ollama: imposta OLLAMA_CONTEXT_LENGTH ad almeno 24576.</string>
+    <string name="ai51_local_hint_lmstudio">LM Studio: carica il modello con una lunghezza di contesto di almeno 24576.</string>
+    <string name="ai51_local_hint_llamacpp">llama.cpp: avvia il server con -c 24576 o più.</string>
     <string name="ai51_local_loopback_note">127.0.0.1 è questo telefono: il server deve girare qui. Per un computer della tua rete usa il suo indirizzo, per esempio http://192.168.1.20:11434/v1.</string>
     <!-- 0.5.1 (F17): macro sullo schermo con il servizio di Accessibilità. -->
     <string name="a11y51_settings_title">Controllo dello schermo (Accessibilità)</string>

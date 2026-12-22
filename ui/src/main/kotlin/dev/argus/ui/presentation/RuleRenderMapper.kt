@@ -2,6 +2,8 @@ package dev.argus.ui.presentation
 
 import java.util.Locale
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.ClipboardExtract
+import dev.argus.engine.model.AppPackagePolicy
 import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.ActionTier
 import dev.argus.engine.model.Automation
@@ -203,7 +205,7 @@ object RuleRenderMapper {
             cooldownMs
         }
         // 0.7.0: i package sostituibili portano il loro slot («Cambia app»); l'ordine è quello di AppPackages.
-        val slots = AppPackages.slotsByAction(trigger, actions)
+        val slots = AppPackages.slotsByAction(trigger, actions, exit)
         return RuleRender(
             triggerLine = triggerLine(trigger, conversationLabels, l),
             triggerIconKey = triggerIconKey(trigger),
@@ -226,8 +228,12 @@ object RuleRenderMapper {
             exitLine = exit?.let {
                 RuleSpanRender.exitLine(it, triggerLine(it.trigger, conversationLabels, l), actions, l)
             },
-            // Nessuno slot «Cambia app» per le azioni di fine: AppPackages numera solo trigger e azioni d'inizio.
-            exitProgram = exit?.let { programNodes(it.actions, l, emptyMap()) }.orEmpty(),
+            exitProgram = exit?.let { programNodes(it.actions, l, slots) }.orEmpty(),
+            exitAppRef = exit?.let { end ->
+                val pkg = triggerPackage(end.trigger)?.takeIf(AppPackagePolicy::valid) ?: return@let null
+                // Il trigger di fine viene subito dopo gli slot d'inizio.
+                AppRef(AppPackages.refs(trigger, actions).size, pkg)
+            },
         )
     }
 
@@ -872,8 +878,14 @@ object RuleRenderMapper {
             iconKey = "clipboard",
             label = l.pick("Copy to clipboard", "Copia negli appunti"),
             // §5: la regex è il criterio reale di estrazione, resta visibile integrale.
-            detail = a.extractionRegex?.let { l.pick("extraction: $it", "estrazione: $it") }
-                ?: l.pick("the full text of the message", "il testo integrale del messaggio"),
+            detail = when {
+                a.extract == ClipboardExtract.OTP -> l.pick(
+                    "only the one-time code (OTP) found in the message",
+                    "solo il codice monouso (OTP) trovato nel messaggio",
+                )
+                else -> a.extractionRegex?.let { l.pick("extraction: $it", "estrazione: $it") }
+                    ?: l.pick("the full text of the message", "il testo integrale del messaggio")
+            },
         )
         is Action.CopyText -> row(
             iconKey = "clipboard",

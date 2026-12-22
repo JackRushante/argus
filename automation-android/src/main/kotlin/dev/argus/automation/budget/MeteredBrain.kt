@@ -84,8 +84,8 @@ private const val ALERT_KEY_MAX_AGE_MILLIS = 32L * 24 * 60 * 60 * 1_000
 /** Stima grezza dei token quando il provider non li riporta: circa 4 caratteri per token. */
 private const val CHARS_PER_TOKEN = 4L
 
-/** Parte fissa del prompt di compile (regole, schema delle bozze, manifest): circa 33 000 caratteri. */
-private const val COMPILE_PROMPT_TOKENS_ESTIMATE = 9_000L
+/** Parte fissa del prompt di compile (regole, schema delle bozze, manifest): circa 50 000 caratteri. */
+private const val COMPILE_PROMPT_TOKENS_ESTIMATE = 12_700L
 
 /** Parte fissa del prompt di una chiamata generativa (regole sui dati non fidati). */
 private const val ACT_PROMPT_TOKENS_ESTIMATE = 500L

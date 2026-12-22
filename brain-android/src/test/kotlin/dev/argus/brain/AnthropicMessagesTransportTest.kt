@@ -99,8 +99,8 @@ class AnthropicMessagesTransportTest {
         assertEquals("whatsapp_reply", tool.getValue("name").jsonPrimitive.content)
         assertTrue("input_schema" in tool)
         val toolChoice = root.getValue("tool_choice").jsonObject
-        assertEquals("tool", toolChoice.getValue("type").jsonPrimitive.content)
-        assertEquals("whatsapp_reply", toolChoice.getValue("name").jsonPrimitive.content)
+        // I modelli recenti rifiutano con 400 il tool forzato: si chiede «auto».
+        assertEquals("auto", toolChoice.getValue("type").jsonPrimitive.content)
     }
 
     // --- #52 F3: web search server-side (Anthropic Messages) ---
@@ -139,7 +139,7 @@ class AnthropicMessagesTransportTest {
         assertEquals("auto", toolChoice.getValue("type").jsonPrimitive.content)
     }
 
-    @Test fun `without web the reply tool is forced and no web tool is present`(): Unit = runBlocking {
+    @Test fun `without web the reply tool is offered with tool_choice auto and no web tool`(): Unit = runBlocking {
         server.enqueue(jsonResponse(
             """
             {"id":"msg_nw","type":"message","role":"assistant","model":"claude-opus-4-8",
@@ -158,8 +158,8 @@ class AnthropicMessagesTransportTest {
         assertEquals(1, tools.size)
         assertEquals("whatsapp_reply", tools.single().jsonObject.getValue("name").jsonPrimitive.content)
         val toolChoice = root.getValue("tool_choice").jsonObject
-        assertEquals("tool", toolChoice.getValue("type").jsonPrimitive.content)
-        assertEquals("whatsapp_reply", toolChoice.getValue("name").jsonPrimitive.content)
+        // I modelli recenti rifiutano con 400 il tool forzato: si chiede «auto».
+        assertEquals("auto", toolChoice.getValue("type").jsonPrimitive.content)
     }
 
     // --- #59 Ondata 4a: sink NOTIFICA (da timer) → testo plain, nessun reply tool, NESSUNA notifica,

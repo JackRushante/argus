@@ -12,6 +12,8 @@ import dev.argus.engine.model.Action
 import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationStatus
+import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.PhoneEvent
 import dev.argus.engine.model.Trigger
 import dev.argus.engine.runtime.ActionJournalOutcome
 import dev.argus.engine.runtime.AuditKind
@@ -76,7 +78,7 @@ internal fun Automation.toAutomationRow(
         pendingEditDraftId = pendingEditDraftId,
         nextFireAtMillis = nextFireAt,
         actionSummary = render.actionSummary(),
-        appNames = appNamesOf(trigger, actions, appLabels),
+        appNames = appNamesOf(trigger, actions, appLabels, exit),
     )
 }
 
@@ -102,7 +104,7 @@ internal fun PendingDraft.toAutomationRow(
         lastFiredLabel = null,
         nextFireLabel = null,
         actionSummary = render.actionSummary(),
-        appNames = appNamesOf(draft.trigger, draft.actions, appLabels),
+        appNames = appNamesOf(draft.trigger, draft.actions, appLabels, draft.exit),
     )
 }
 
@@ -111,7 +113,8 @@ internal fun PendingDraft.toAutomationRow(
  * modello): le etichette delle azioni, senza doppioni, al più tre e poi «…». Per un programma P4 le foglie.
  */
 internal fun RuleRender.actionSummary(): String? {
-    val labels = actions.map { it.label }.ifEmpty { program.flatMap(::leafLabels) }
+    // Anche le azioni di fine: la ricerca della lista passa da qui.
+    val labels = (actions.map { it.label }.ifEmpty { program.flatMap(::leafLabels) } + exitProgram.flatMap(::leafLabels))
         .map(String::trim)
         .filter(String::isNotEmpty)
         .distinct()
@@ -128,9 +131,14 @@ private fun leafLabels(node: ProgramNode): List<String> = when (node) {
 }
 
 /** 0.7.2: nomi delle app che la regola nomina (quelli che il telefono conosce), per la ricerca. */
-internal fun appNamesOf(trigger: Trigger, actions: List<Action>, appLabels: Map<String, String>): List<String> {
+internal fun appNamesOf(
+    trigger: Trigger,
+    actions: List<Action>,
+    appLabels: Map<String, String>,
+    exit: ExitSpec? = null,
+): List<String> {
     if (appLabels.isEmpty()) return emptyList()
-    return AppPackages.packagesToCheck(trigger, actions).mapNotNull(appLabels::get).distinct()
+    return AppPackages.packagesToCheck(trigger, actions, exit).mapNotNull(appLabels::get).distinct()
 }
 
 internal fun reviewWarnings(
@@ -571,3 +579,20 @@ private fun String.validationReasons(language: RenderLanguage): String =
 
 private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ITALIAN)
 private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM", Locale.ITALIAN)
+
+/** Da Android 17 il sistema può consegnare alle app gli SMS con un codice solo dopo tre ore. */
+private const val SMS_CODE_DELAY_SDK = 37
+
+/** L'avviso del Dettaglio per le regole che aspettano un SMS, all'inizio o alla fine. */
+internal fun smsCodeDelayWarning(triggers: List<Trigger>, sdkInt: Int, language: RenderLanguage): UiWarning? {
+    if (sdkInt < SMS_CODE_DELAY_SDK) return null
+    if (triggers.none { it is Trigger.PhoneState && it.event == PhoneEvent.SMS_RECEIVED }) return null
+    return UiWarning(
+        Severity.WARNING,
+        "sms_code_delay",
+        language.pick(
+            "On Android 17 some SMS with a code (OTP) reach apps only three hours later: for those this rule runs late.",
+            "Su Android 17 alcuni SMS con un codice (OTP) arrivano alle app solo dopo tre ore: per quelli la regola scatta in ritardo.",
+        ),
+    )
+}

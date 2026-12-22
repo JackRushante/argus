@@ -89,17 +89,16 @@ class RoomStoredValueStore(
     suspend fun delete(key: String): Boolean = dao.deleteValue(key) > 0
 
     /**
-     * Ripristino da backup: i valori validi del file sostituiscono quelli con la stessa chiave, gli altri restano.
+     * Ripristino da backup: aggiunge i valori validi del file che mancano; una chiave che c'è già non si tocca.
      * Una chiave nuova oltre [StoredValuePolicy.MAX_KEYS] si scarta. Restituisce quanti valori sono stati scritti.
      */
     suspend fun restore(values: List<StoredValue>): Int = db.withTransaction {
         var count = dao.valueCount()
         var written = 0
         values.filter(::valid).distinctBy { it.key }.forEach { value ->
-            val exists = dao.value(value.key) != null
-            if (!exists && count >= StoredValuePolicy.MAX_KEYS) return@forEach
+            if (dao.value(value.key) != null || count >= StoredValuePolicy.MAX_KEYS) return@forEach
             dao.upsertValue(toEntity(value))
-            if (!exists) count++
+            count++
             written++
         }
         written

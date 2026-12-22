@@ -189,6 +189,10 @@ object ValidationMessages {
             "The end neither puts values back nor runs actions: it would do nothing.",
             "La fine non rimette i valori e non ha azioni: non farebbe nulla.",
         ),
+        "clipboard_extract_and_regex" to t(
+            "The copy has both the code recognition and a pattern: only one of the two is allowed",
+            "La copia ha sia il riconoscimento del codice sia un modello: ne è ammesso uno solo",
+        ),
         "exit_nothing_to_restore" to t(
             "No start action changes a value that the end can put back.",
             "Nessuna azione d'inizio cambia un valore che la fine possa rimettere.",
@@ -372,6 +376,10 @@ object ValidationMessages {
         "conversation_id_invalid" to t(
             "The conversation id cannot be empty.",
             "L'id della conversazione non può essere vuoto.",
+        ),
+        "conversation_id_unresolved" to t(
+            "The contact was not recognised: add it to the whitelist and ask again.",
+            "Contatto non riconosciuto: aggiungilo alla whitelist e richiedi di nuovo la regola.",
         ),
         "sender_spoofable" to t(
             "Matching by display name can be spoofed: prefer a verified conversation.",

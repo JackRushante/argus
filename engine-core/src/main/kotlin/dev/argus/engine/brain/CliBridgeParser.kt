@@ -133,7 +133,7 @@ class CliBridgeParser(private val json: Json = lenient()) {
             return CompileResult(prose, null, "meta_parse_error", detail = "draft e error_code non possono coesistere")
         }
         if (draft == null) return CompileResult(prose, null, code ?: "draft_missing")
-        return CompileResult(prose, draft.withStandardCron().withStandardRingerModes(), null)
+        return CompileResult(prose, draft.standardized(), null)
     }
 
     /**
@@ -141,12 +141,21 @@ class CliBridgeParser(private val json: Json = lenient()) {
      * validatore rifiuta con `cron_invalid`. Qui, PRIMA della validazione, un cron `0 <5 campi validi>`
      * diventa i 5 campi: l'utente approva la forma standard. Tutto il resto resta com'è.
      */
-    private fun AutomationDraft.withStandardCron(): AutomationDraft {
-        val time = trigger as? Trigger.Time ?: return this
-        val cron = time.cron ?: return this
+    private fun standardCron(trigger: Trigger): Trigger {
+        val time = trigger as? Trigger.Time ?: return trigger
+        val cron = time.cron ?: return trigger
         val standard = CronSchedule.dropLeadingZeroSeconds(cron)
-        return if (standard == cron) this else copy(trigger = time.copy(cron = standard))
+        return if (standard == cron) trigger else time.copy(cron = standard)
     }
+
+    /** Le stesse normalizzazioni per l'inizio e per la fine di una regola-intervallo. */
+    private fun AutomationDraft.standardized(): AutomationDraft = copy(
+        trigger = standardCron(trigger),
+        actions = standardRingerModes(actions, depth = 0),
+        exit = exit?.let {
+            it.copy(trigger = standardCron(it.trigger), actions = standardRingerModes(it.actions, depth = 0))
+        },
+    )
 
     /**
      * Otto modelli su undici scrivono la suoneria in maiuscolo (`"VIBRATE"`, come i valori di `set_dnd`), che
@@ -154,11 +163,6 @@ class CliBridgeParser(private val json: Json = lenient()) {
      * minuscolo è valida diventa minuscola, anche dentro if/while. Interpolazioni e valori sconosciuti
      * restano come sono: decide il validatore.
      */
-    private fun AutomationDraft.withStandardRingerModes(): AutomationDraft {
-        val standard = standardRingerModes(actions, depth = 0)
-        return if (standard == actions) this else copy(actions = standard)
-    }
-
     private fun standardRingerModes(actions: List<Action>, depth: Int): List<Action> {
         // Oltre questa profondità il validatore rifiuta comunque la bozza (`flow_too_deep`): la visita si
         // ferma lì, così un albero non ancora validato non fa crescere la ricorsione.

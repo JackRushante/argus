@@ -94,4 +94,22 @@ class ContactAliasMapperTest {
         val noDraft = CompileResult("boh", null, "clarification_required")
         assertSame(noDraft, ContactAliasMapper.restore(noDraft, manifest))
     }
+
+    @Test
+    fun `an alias in the end trigger becomes the real conversation id too`() {
+        val time = AutomationDraft(
+            name = "x",
+            trigger = Trigger.Time(cron = "0 8 * * *", tz = "Europe/Rome"),
+            actions = listOf(Action.SetDnd(DndMode.PRIORITY)),
+            exit = dev.argus.engine.model.ExitSpec(draft("contact_1").trigger),
+        )
+
+        val restored = ContactAliasMapper.restore(time, contacts)
+
+        assertEquals(
+            "shortcut:com.whatsapp:moglie",
+            assertIs<Trigger.Notification>(restored.exit?.trigger).conversationId,
+        )
+        assertEquals(time.trigger, restored.trigger)
+    }
 }

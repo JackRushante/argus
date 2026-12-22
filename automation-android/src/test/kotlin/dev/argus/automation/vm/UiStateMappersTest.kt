@@ -34,6 +34,17 @@ import kotlin.test.assertTrue
 
 class UiStateMappersTest {
     @Test
+    fun `a rule that waits for an SMS warns about the code delay on Android 17`() {
+        val sms = Trigger.PhoneState(dev.argus.engine.model.PhoneEvent.SMS_RECEIVED)
+        val other = Trigger.Time(cron = "0 8 * * *", tz = "Europe/Rome")
+
+        assertEquals("sms_code_delay", smsCodeDelayWarning(listOf(other, sms), 37, RenderLanguage.IT)?.code)
+        assertEquals(Severity.WARNING, smsCodeDelayWarning(listOf(sms), 38, RenderLanguage.EN)?.severity)
+        assertNull(smsCodeDelayWarning(listOf(sms), 36, RenderLanguage.EN))
+        assertNull(smsCodeDelayWarning(listOf(other), 37, RenderLanguage.EN))
+    }
+
+    @Test
     fun `english automation row removes the english when prefix and localizes relative time`() {
         val row = Automation(
             AutomationId("english-row"),

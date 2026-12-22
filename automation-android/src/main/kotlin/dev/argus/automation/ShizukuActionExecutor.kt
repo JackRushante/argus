@@ -18,6 +18,7 @@ import dev.argus.device.DirectWriteResult
 import dev.argus.device.RingerMode
 import dev.argus.engine.brain.ActResult
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.ClipboardExtract
 import dev.argus.engine.model.DndMode
 import dev.argus.engine.model.FeatureGates
 import dev.argus.engine.model.GenerativeAction
@@ -262,7 +263,11 @@ class ShizukuActionExecutor(
             }
 
             // Clipboard: locale, senza privilegi; il payload arriva dall'evento del trigger.
-            is Action.CopyToClipboard -> clipboard.copy(ctx.event, action.extractionRegex)
+            is Action.CopyToClipboard -> if (action.extract == ClipboardExtract.OTP) {
+                clipboard.copyOtp(ctx.event)
+            } else {
+                clipboard.copy(ctx.event, action.extractionRegex)
+            }
             // Clipboard letterale: la stringa è già risolta dall'engine, nessun trigger richiesto.
             is Action.CopyText -> clipboard.copyLiteral(action.text)
 

@@ -765,6 +765,19 @@ class ApprovalFlowTest {
     }
 
     @Test
+    fun `an app opened only at the end of a span rule is checked too`() = runTest {
+        val draft = appsDraft(actions = listOf(Action.SetWifi(false))).copy(
+            exit = dev.argus.engine.model.ExitSpec(Trigger.Immediate, actions = listOf(Action.LaunchApp("com.youtube"))),
+        )
+        var asked: Collection<String> = emptyList()
+
+        appsFixture(draft, InstalledPackageCheck { packages -> asked = packages; emptySet() })
+            .flow.submit(CompileResult("ok", draft, null))
+
+        assertEquals(listOf("com.youtube"), asked.toList())
+    }
+
+    @Test
     fun `the app of a notification trigger is checked too`() = runTest {
         val draft = appsDraft(
             trigger = Trigger.Notification(pkg = "com.whatsapp", conversationId = "c1"),
@@ -1174,4 +1187,5 @@ private class MemoryAutomationStore(initial: List<Automation>) : AutomationStore
     override suspend fun lastFiredAt(id: AutomationId): Long? = null
 
     fun put(automation: Automation) { values.value += automation.id to automation }
+
 }

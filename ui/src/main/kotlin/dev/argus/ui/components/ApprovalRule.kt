@@ -58,6 +58,7 @@ import dev.argus.ui.model.RuleRender
 import dev.argus.ui.model.VarRow
 import dev.argus.ui.model.VarSensitivity
 import dev.argus.ui.model.iconFor
+import dev.argus.ui.presentation.VisibleText
 import dev.argus.ui.preview.ArgusPreviewSurface
 import dev.argus.ui.preview.ArgusThemePreviews
 import dev.argus.ui.theme.ArgusCode
@@ -145,6 +146,9 @@ fun ApprovalRuleTimeline(
             // 0.8: conferma prima di eseguire e fine della regola-intervallo, con le sue azioni di fine.
             rule.confirmLine?.let { TriggerNote(Icons.Rounded.CheckCircle, it, Modifier.padding(top = 10.dp)) }
             rule.exitLine?.let { TriggerNote(Icons.Rounded.SwapHoriz, it, Modifier.padding(top = 10.dp)) }
+            rule.exitAppRef?.let { ref ->
+                AppRefLine(ref, appInfo[ref.packageName], onChangeApp, Modifier.padding(top = ArgusSpacing.Small))
+            }
             if (rule.exitProgram.isNotEmpty()) {
                 Box(Modifier.padding(top = ArgusSpacing.Small)) {
                     ProgramLevel(rule.exitProgram, 0, ArgusTheme.surfaces.card, appInfo, onChangeApp)
@@ -277,7 +281,11 @@ private fun TriggerNote(icon: ImageVector, text: String, modifier: Modifier = Mo
         horizontalArrangement = Arrangement.spacedBy(ArgusSpacing.Medium),
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            rememberRevealed(VisibleText.singleLine(text)),
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

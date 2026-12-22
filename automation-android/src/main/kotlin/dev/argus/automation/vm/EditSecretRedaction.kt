@@ -64,6 +64,10 @@ internal object EditSecretRedaction {
                 binding
             }
         }
-        return draft.copy(actions = actions(draft.actions), vars = vars)
+        return draft.copy(
+            actions = actions(draft.actions),
+            exit = draft.exit?.let { it.copy(actions = actions(it.actions)) },
+            vars = vars,
+        )
     }
 }

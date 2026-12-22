@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,11 @@ fun TextImportPreviewView(preview: TextImportPreview, modifier: Modifier = Modif
     }
 }
 
+/** Il testo del foglio aperto, solo in memoria: regge una rotazione senza finire nello stato dell'Activity. */
+private object ImportTextMemory {
+    var text = ""
+}
+
 /**
  * Foglio «Importa da testo». Il testo resta nel foglio (mai salvato nello stato dell'Activity: può contenere
  * dati personali); a ogni cambio il chiamante ne prepara l'anteprima. [onPickFile] aggiunge «Scegli un file».
@@ -122,17 +128,27 @@ fun ImportTextSheet(
     onDismiss: () -> Unit,
     onPickFile: (() -> Unit)? = null,
 ) {
-    var text by remember { mutableStateOf("") }
-    ArgusBottomSheet(onDismiss = onDismiss, title = stringResource(R.string.import_text_title)) {
+    var text by remember { mutableStateOf(ImportTextMemory.text) }
+    // Dopo una rotazione l'anteprima si rifà sul testo ritrovato.
+    LaunchedEffect(Unit) { if (text.isNotEmpty()) onTextChange(text) }
+    val dismiss = {
+        ImportTextMemory.text = ""
+        onDismiss()
+    }
+    ArgusBottomSheet(onDismiss = dismiss, title = stringResource(R.string.import_text_title)) {
         ImportTextContent(
             text = text,
             preview = preview,
             onTextChange = {
                 text = it
+                ImportTextMemory.text = it
                 onTextChange(it)
             },
-            onConfirm = { onConfirm(text) },
-            onDismiss = onDismiss,
+            onConfirm = {
+                ImportTextMemory.text = ""
+                onConfirm(text)
+            },
+            onDismiss = dismiss,
             onPickFile = onPickFile,
         )
     }

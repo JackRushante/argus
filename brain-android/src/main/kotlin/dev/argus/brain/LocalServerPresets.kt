@@ -11,7 +11,7 @@ package dev.argus.brain
  */
 object LocalServerPresets {
     /** Contesto minimo che il prompt di compile richiede al server (token). Lo ricorda la nota del dialogo. */
-    const val MIN_CONTEXT_TOKENS = 16_000
+    const val MIN_CONTEXT_TOKENS = 24_000
 
     data class Preset(
         /** Identificatore stabile, usato dalla UI per scegliere la nota specifica. */
