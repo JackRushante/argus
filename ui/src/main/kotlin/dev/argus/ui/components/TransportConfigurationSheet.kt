@@ -380,16 +380,27 @@ private fun ColumnScope.ProviderForm(
     )
     // S6: una chiave salvata si può togliere da qui (prima si poteva solo sostituire).
     if (keySaved && onRemoveKey != null) {
+        var confirmRemoval by remember { mutableStateOf(false) }
         ArgusButton(
             text = stringResource(R.string.provider_key_remove),
-            onClick = {
-                apiKey = ""
-                onRemoveKey()
-                onDismiss()
-            },
+            onClick = { confirmRemoval = true },
             style = ButtonStyle.Text,
             modifier = Modifier.testTag("provider_remove_key"),
         )
+        if (confirmRemoval) {
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.provider_key_remove_title),
+                body = stringResource(R.string.provider_key_remove_body),
+                confirmLabel = stringResource(R.string.provider_key_remove),
+                onConfirm = {
+                    confirmRemoval = false
+                    apiKey = ""
+                    onRemoveKey()
+                    onDismiss()
+                },
+                onDismiss = { confirmRemoval = false },
+            )
+        }
     }
     if (provider.reasoningEffortEditable) {
         ReasoningChoice(selected = reasoningEffort, onSelect = { reasoningEffort = it })
@@ -476,7 +487,7 @@ private fun ReasoningChoice(selected: String, onSelect: (String) -> Unit) {
 
 /**
  * Preset dei server locali (0.5.1, F4): un tocco compila l'indirizzo. Con un preset scelto compaiono la nota
- * sul contesto (circa 16.000 token), quella del server scelto e quella sul loopback. Stateless: l'indirizzo
+ * sul contesto (circa 24.000 token), quella del server scelto e quella sul loopback. Stateless: l'indirizzo
  * corrente arriva dal foglio, che resta l'unico a conservarlo.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -517,7 +528,7 @@ private fun LocalServerPresetsSection(
     }
 }
 
-/** La nota specifica del server locale (come portare il contesto a 16.000 token), o null per un id sconosciuto. */
+/** La nota specifica del server locale (come portare il contesto a 24.000 token), o null per un id sconosciuto. */
 internal fun localPresetHintRes(id: String): Int? = when (id) {
     "ollama" -> R.string.ai51_local_hint_ollama
     "lmstudio" -> R.string.ai51_local_hint_lmstudio

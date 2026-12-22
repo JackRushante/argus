@@ -50,7 +50,8 @@ fun interface UserModeEventDispatcher {
 /**
  * Unico punto da cui cambia la modalità: schermata, riquadro, widget e azione `set_user_mode`.
  *
- * Un cambio reale verso una modalità diventa UN evento `user_mode_changed` con la modalità nuova. Limite ai
+ * Un cambio reale diventa UN evento `user_mode_changed` con la modalità nuova; il ritorno a «nessuna» vale solo
+ * come fine di un intervallo (vedi [TriggerMatcher]). Limite ai
  * loop: se il cambio lo fa una regola scattata da un cambio di modalità ([causedByModeChange]) l'evento è
  * «concatenato» e non si consegna; anche se arrivasse al motore il matcher lo rifiuta. Così una catena di
  * regole sulle modalità ha al più un passo: il cambio originale (utente o altra regola) accende le regole
@@ -71,7 +72,7 @@ class UserModeSwitcher(
     ): ModeSwitch {
         val at = now()
         val result = store.activate(mode, author, at)
-        if (result is ModeSwitch.Changed && result.to != null && !causedByModeChange) {
+        if (result is ModeSwitch.Changed && !causedByModeChange) {
             parser.userMode(result.to, result.from, at, chained = false)?.let { dispatcher.dispatch(it) }
         }
         return result

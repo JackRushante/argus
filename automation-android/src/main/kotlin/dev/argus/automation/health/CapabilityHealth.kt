@@ -51,11 +51,12 @@ object CapabilityHealth {
         rule.requiredCapabilities.forEach { capability ->
             snapshot.causes[capability]?.let(::of)?.let(::add)
         }
-        // Solo le regole a orario che hanno chiesto la puntualità usano la sveglia esatta: le altre
-        // sono inesatte di proposito e non perdono nulla.
+        // Le regole a orario che hanno chiesto la puntualità, e quelle legate alla sveglia o al calendario, usano la
+        // sveglia esatta; le altre sono inesatte di proposito e non perdono nulla.
         // 0.8: anche l'orario di fine di una regola-intervallo.
         val exact = rule.listenedTriggers.any { trigger ->
-            trigger is Trigger.Time && trigger.precision == TimePrecision.EXACT
+            (trigger is Trigger.Time && trigger.precision == TimePrecision.EXACT) ||
+                trigger is Trigger.NextAlarm || trigger is Trigger.CalendarEvent
         }
         if (!snapshot.exactAlarmsGranted && exact) {
             add(HealthCapability.EXACT_ALARMS)

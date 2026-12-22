@@ -42,6 +42,8 @@ class DraftValidator(
         const val FORBIDDEN_PREFIX = "automation."
         const val FORBIDDEN_PREFIX_BARE = "automation"
 
+        private val UNRESOLVED_ALIAS = Regex("contact_\\d+")
+
         val WHATSAPP_PACKAGES = ReplyChannels.WHATSAPP_PACKAGES
         val REPLY_TOOLS = setOf("whatsapp_reply")
         const val ARGUS_PACKAGE = "dev.argus"
@@ -936,6 +938,16 @@ class DraftValidator(
                     }
                 }
             }
+            // AS-11: un dato esterno attaccato al nome del sito (`https://example.com${x}`) lo può cambiare.
+            if (action is Action.OpenUrl && !parsed.malformed && !urlHasUserInfo(field.value) &&
+                UrlSite.of(field.value) is UrlSite.Glued &&
+                UrlSite.variablesIn(field.value).any { it in knownVars && declaredIntegrity[it] != IntegrityLabel.CLEAN }
+            ) {
+                err(
+                    "interpolation_tainted_authority",
+                    "Un dato esterno è attaccato al nome del sito: potrebbe aprirne un altro. Metti una / dopo il sito",
+                )
+            }
             // D1: a runtime un dato esterno entra nel comando solo quotato per contesto. Se il punto
             // del template non è quotabile in sicurezza l'azione verrebbe bloccata: meglio dirlo ora.
             if (field.shellQuoted && !parsed.malformed) {
@@ -1176,6 +1188,9 @@ class DraftValidator(
                     err("notification_own_package", "Il package Argus non può innescare proprie automazioni")
                 if (trigger.conversationId != null && trigger.conversationId.isBlank())
                     err("conversation_id_invalid", "conversationId non può essere vuoto")
+                // Un alias rimasto tale (vedi ContactAliasMapper) non combacerebbe mai con una notifica.
+                if (trigger.conversationId?.let(UNRESOLVED_ALIAS::matches) == true)
+                    err("conversation_id_unresolved", "Contatto non riconosciuto: non è in whitelist")
                 if (trigger.conversationId == null && !trigger.sender.isNullOrBlank())
                     warn("sender_spoofable", "Match per display name: spoofabile, preferire conversationId")
                 validateOptionalText(trigger.sender, "sender_invalid", err)
@@ -1591,6 +1606,9 @@ class DraftValidator(
                     (trigger is Trigger.PhoneState && trigger.event == PhoneEvent.SMS_RECEIVED)
                 if (!textual)
                     err("clipboard_source_missing", "Copia negli appunti richiede un trigger con testo (SMS o notifica)")
+                if (action.extract != null && action.extractionRegex != null) {
+                    err("clipboard_extract_and_regex", "Estrazione OTP e regex insieme: ne serve una sola")
+                }
                 action.extractionRegex?.let { pattern ->
                     if (!InterpolationPolicy.containsInterpolation(pattern) && !SafeExtractionRegex.isValid(pattern))
                         err(

@@ -273,6 +273,37 @@ class TaintAwareInterpolatorTest {
         }
     }
 
+    /** AS-11 (0.8.2): il sito che si legge nel template è quello che si apre, anche con la variabile attaccata. */
+    @Test
+    fun `external data attached to the site name cannot lead to another site`() {
+        fun open(template: String, value: String, trusted: Boolean = false): String {
+            val scope = scope("x", if (trusted) clean(value) else tainted(value))
+            return when (val r = interpolator.resolve(Action.OpenUrl(template.replace("<x>", "\${x}")), scope)) {
+                is ActionResolution.Resolved -> assertIs<Action.OpenUrl>(r.value.action).url
+                is ActionResolution.Blocked -> r.code
+            }
+        }
+        listOf(
+            "https://example.com<x>" to ".evil.tld/a",
+            "https://example.com<x>" to "evil.tld",
+            "https://example.com.<x>" to "evil.tld",
+            "https://example.com<x>/news" to ".evil.tld",
+            "https://<x>.example.com/" to "evil.tld/",
+            "https://<x>.example.com/" to "evil.tld#",
+            "https://<x>example.com/" to "evil-",
+            "https://a<x>.example.com/" to "b.evil.tld?",
+        ).forEach { (template, value) -> assertEquals("url_host_changed", open(template, value), "$template $value") }
+
+        // Il sito resta quello: il dato è il percorso, la porta o un sottodominio.
+        assertEquals("https://example.com/news", open("https://example.com<x>", "/news"))
+        assertEquals("https://it.example.com/a", open("https://<x>.example.com/a", "it"))
+        assertEquals("https://example.com:8080/a", open("https://example.com:<x>/a", "8080"))
+        assertEquals("url_host_changed", open("https://example.com:<x>/a", "80@evil.tld"))
+        // Sito intero variabile, o dato fidato: come prima.
+        assertEquals("https://any.example/a", open("https://<x>/a", "any.example"))
+        assertEquals("https://example.com.lan/", open("https://example.com<x>", ".lan/", trusted = true))
+    }
+
     @Test
     fun `a write setting whose approved key is interpolated never runs`() {
         val blocked = assertIs<ActionResolution.Blocked>(

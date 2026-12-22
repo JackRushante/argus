@@ -12,6 +12,10 @@ interface HealthNotifier {
     fun clearRuleFailing(ruleId: String)
     fun capabilityLost(capability: HealthCapability, affectedRules: Int)
     fun clearCapabilityLost(capability: HealthCapability)
+
+    /** 0.8.2: [count] valori di regole «finché…» già finite non sono tornati com'erano. */
+    fun valuesNotRestored(count: Int)
+    fun clearValuesNotRestored()
 }
 
 /** Esito di una regola dopo l'ultima esecuzione conclusa. */

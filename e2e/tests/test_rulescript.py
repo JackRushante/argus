@@ -36,6 +36,32 @@ BASE_RECORD = {
 }
 
 
+class DetailTest(unittest.TestCase):
+    def test_a_crash_a_restart_and_a_missing_title_fail(self):
+        crash = "E AndroidRuntime: Process: dev.argus, PID: 1\nCaused by: java.util.regex.PatternSyntaxException: x"
+        status, problems = rulescript.evaluate_detail(output(CRASH=crash, PID="changed", SHOWN="no"))
+        self.assertEqual("fail", status)
+        self.assertIn("PatternSyntaxException", problems[0])
+        self.assertEqual("fail", rulescript.evaluate_detail(output(CRASH="", PID="changed", SHOWN="yes"))[0])
+        self.assertEqual("fail", rulescript.evaluate_detail(output(CRASH="", PID="same", SHOWN="no"))[0])
+        self.assertEqual("fail", rulescript.evaluate_detail("##LOAD##\n")[0])
+
+    def test_an_open_detail_passes_and_a_refused_rule_is_skipped(self):
+        self.assertEqual(("pass", []), rulescript.evaluate_detail(output(CRASH="", PID="same", SHOWN="yes")))
+        self.assertEqual(("skip", []), rulescript.evaluate_detail(output(LOAD="x")))
+        self.assertEqual(("skip", []), rulescript.evaluate_detail(output(LOAD="x"), {"fail": {"code": "x"}}))
+
+    def test_a_valid_rule_that_does_not_load_fails(self):
+        self.assertEqual("fail", rulescript.evaluate_detail(output(LOAD="x"), "ok")[0])
+
+    @unittest.skipUnless(shutil.which("sh"), "serve sh")
+    def test_the_script_is_valid_shell(self):
+        rule = {**BASE_RECORD["rule"], "name": "l'app \"x\" & <y>"}
+        script = rulescript.build_detail_script({**BASE_RECORD, "rule": rule})
+        done = subprocess.run(["sh", "-n"], input=script.encode("utf-8"), capture_output=True)
+        self.assertEqual(b"", done.stderr)
+
+
 class ParsingTest(unittest.TestCase):
     def test_sections_and_first_line_content(self):
         sections = rulescript.parse_sections("noise\n##ID##abc\n##LOAD##\nline1\nline2\n##END##\n")

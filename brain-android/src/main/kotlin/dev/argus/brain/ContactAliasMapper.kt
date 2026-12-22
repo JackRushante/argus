@@ -36,11 +36,19 @@ object ContactAliasMapper {
     fun aliasMap(contacts: List<WhitelistedContact>): Map<String, String> =
         contacts.mapIndexed { index, contact -> aliasFor(index) to contact.id }.toMap()
 
+    /** Inizio e fine di una regola-intervallo. */
     fun restore(draft: AutomationDraft, contacts: List<WhitelistedContact>): AutomationDraft {
-        val trigger = draft.trigger as? Trigger.Notification ?: return draft
-        val alias = trigger.conversationId ?: return draft
-        val realId = aliasMap(contacts)[alias] ?: return draft
-        return draft.copy(trigger = trigger.copy(conversationId = realId))
+        val ids = aliasMap(contacts)
+        val start = restore(draft.trigger, ids)
+        val end = draft.exit?.let { restore(it.trigger, ids) }
+        if (start === draft.trigger && end === draft.exit?.trigger) return draft
+        return draft.copy(trigger = start, exit = draft.exit?.copy(trigger = end ?: draft.exit!!.trigger))
+    }
+
+    private fun restore(trigger: Trigger, ids: Map<String, String>): Trigger {
+        if (trigger !is Trigger.Notification) return trigger
+        val realId = trigger.conversationId?.let(ids::get) ?: return trigger
+        return trigger.copy(conversationId = realId)
     }
 
     fun restore(result: CompileResult, manifest: CapabilityManifest): CompileResult {

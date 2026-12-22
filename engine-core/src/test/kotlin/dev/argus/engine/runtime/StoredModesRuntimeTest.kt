@@ -414,13 +414,21 @@ class StoredModesRuntimeTest {
     }
 
     @Test
-    fun `the user switch from screen, tile or widget is announced and none is not an event`() = runTest {
+    fun `the user switch from screen, tile or widget is announced, the return to none too`() = runTest {
         val modes = FakeModes(listOf("Casa", "Lavoro"), active = "Casa")
         val dispatched = mutableListOf<TriggerEnvelope>()
         val switcher = UserModeSwitcher(modes, { dispatched += it }, now = { 5L })
         assertEquals(ModeSwitch.Changed("Casa", "Lavoro"), switcher.switchTo("Lavoro", ChangeAuthor.User))
         assertEquals(ModeSwitch.Changed("Lavoro", null), switcher.switchTo(null, ChangeAuthor.User))
-        assertEquals(1, dispatched.size)
+        assertEquals(
+            listOf<TriggerEvent>(TriggerEvent.UserModeChanged("Lavoro", "Casa"), TriggerEvent.UserModeChanged(null, "Lavoro")),
+            dispatched.map { it.event },
+        )
+        // «Nessuna modalità» chiude un intervallo che finisce a un cambio qualsiasi, ma non avvia nessuna regola.
+        val none = dispatched.last().event
+        assertTrue(TriggerMatcher().matches(Trigger.UserModeChanged(), none, SpanPhase.EXIT))
+        assertFalse(TriggerMatcher().matches(Trigger.UserModeChanged(), none, SpanPhase.START))
+        assertFalse(TriggerMatcher().matches(Trigger.UserModeChanged("Lavoro"), none, SpanPhase.EXIT))
         assertEquals(ModeSwitch.UnknownMode, switcher.switchTo("Fuori", ChangeAuthor.User))
         // Il ciclo del riquadro: dopo l'ultima si torna alla prima; da nessuna si parte dalla prima.
         assertEquals("Casa", UserModePolicy.next(listOf("Casa", "Lavoro"), "Lavoro"))

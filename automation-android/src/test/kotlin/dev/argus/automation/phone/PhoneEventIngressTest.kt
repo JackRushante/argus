@@ -92,6 +92,31 @@ class PhoneEventIngressTest {
         assertNull(callState.pending())
     }
 
+    /** AM-12: lo squillo di una seconda chiamata non prende numero e SIM della telefonata in corso. */
+    @Test
+    fun `a second call ringing during a call has its own number and slot`() = runTest {
+        ingress.onCallStateChanged("RINGING", number = "3932077480", atMillis = 1_000L, sim = 1)
+        ingress.onCallStateChanged("OFFHOOK", number = null, atMillis = 2_000L)
+        dispatched.clear()
+        // Android consegna prima il broadcast senza numero, poi quello col numero.
+        ingress.onCallStateChanged("RINGING", number = null, atMillis = 3_000L)
+        ingress.onCallStateChanged("RINGING", number = "021234567", atMillis = 3_010L, sim = 2)
+
+        val ringing = dispatched.map { it.event as TriggerEvent.PhoneStateChanged }
+        assertEquals(listOf(null, "021234567"), ringing.map { it.number })
+        assertEquals(listOf<Int?>(null, 2), ringing.map { it.sim })
+        assertEquals(dispatched[0].id, dispatched[1].id)
+
+        // Lo squillo finisce e la telefonata prosegue: alla fine vale ancora il suo numero.
+        ingress.onCallStateChanged("OFFHOOK", number = null, atMillis = 4_000L)
+        ingress.onCallStateChanged("IDLE", number = null, atMillis = 5_000L)
+        val ended = dispatched.last().event as TriggerEvent.PhoneStateChanged
+        assertEquals(PhoneEvent.CALL_ENDED, ended.event)
+        assertEquals("3932077480", ended.number)
+        assertEquals(1, ended.sim)
+        assertNull(callState.last()?.heldNumber)
+    }
+
     @Test
     fun `the sms slot reaches the event and an unknown slot stays unknown`() = runTest {
         ingress.onSms(listOf(SmsPart("+39001", "uno", 1_000L)), sim = 2)

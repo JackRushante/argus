@@ -9,13 +9,13 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import dev.argus.automation.di.ApplicationScope
+import dev.argus.automation.foreground.ReceiverWorkLauncher
 import dev.argus.automation.phone.PhoneEventIngress
 import dev.argus.engine.model.ScreenCallOp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -24,6 +24,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 interface CallScreeningEntryPoint {
     fun callScreeningCoordinator(): CallScreeningCoordinator
     fun phoneEventIngress(): PhoneEventIngress
+    fun receiverWorkLauncher(): ReceiverWorkLauncher
+
+    @ApplicationScope
+    fun applicationScope(): CoroutineScope
+}
+
+/**
+ * Il lavoro su una chiamata filtrata, fuori dalla vita del servizio (0.8.2): Android distrugge il servizio appena ha la
+ * risposta, e le altre azioni della regola (una notifica, un SMS, un'attesa) si fermavano a metà.
+ */
+internal class ScreenedCallWork(
+    private val scope: CoroutineScope,
+    private val decide: suspend (number: String?, respond: (ScreenCallOp?) -> Boolean) -> ScreenCallOp?,
+    /** Avvia il programma delle regole come fa ogni receiver: servizio in primo piano e telefono sveglio. */
+    private val launchWork: (suspend () -> Unit) -> Unit,
+    private val deliverRejected: suspend (number: String?, atMillis: Long) -> Unit,
+) {
+    fun start(number: String?, receivedAtMillis: Long, answer: (ScreenCallOp?) -> Boolean): Job = scope.launch {
+        // Il coordinatore risponde con [answer] e registra solo ciò che è stato applicato: se la risposta
+        // di riserva è già partita la chiamata squilla e per le regole risulta «lasciata squillare».
+        val applied = try {
+            decide(number, answer)
+        } catch (error: CancellationException) {
+            answer(null)
+            throw error
+        } catch (_: Exception) {
+            answer(null)
+            null
+        }
+        Log.d(TAG, "call screened: applied=${applied ?: "ring"}")
+        // Rifiutata: non squillerà, quindi le regole «chiamata in arrivo» partono da qui. Se squilla
+        // arriva al motore dal solito broadcast.
+        if (applied == ScreenCallOp.REJECT) launchWork { deliverRejected(number, receivedAtMillis) }
+    }
+
+    private companion object {
+        const val TAG = "ArgusScreening"
+    }
 }
 
 /**
@@ -35,7 +73,6 @@ interface CallScreeningEntryPoint {
  * numero resta in memoria per la durata della decisione e non va mai nei log.
  */
 class ArgusCallScreeningService : CallScreeningService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
 
     override fun onScreenCall(callDetails: Call.Details) {
@@ -55,40 +92,19 @@ class ArgusCallScreeningService : CallScreeningService() {
             answer(null)
             return
         }
-        val receivedAt = System.currentTimeMillis()
-        scope.launch {
-            // Il coordinatore risponde con [answer] e registra solo ciò che è stato applicato: se la risposta
-            // di riserva è già partita la chiamata squilla e per le regole risulta «lasciata squillare».
-            val applied = try {
-                entry.callScreeningCoordinator().decide(number, ::answer)
-            } catch (error: CancellationException) {
-                answer(null)
-                throw error
-            } catch (_: Exception) {
-                answer(null)
-                null
-            }
-            Log.d(TAG, "call screened: applied=${applied ?: "ring"}")
-            // Rifiutata: non squillerà, quindi le regole «chiamata in arrivo» partono da qui. Se squilla
-            // arriva al motore dal solito broadcast.
-            if (applied == ScreenCallOp.REJECT) {
-                runCatching { entry.phoneEventIngress().onScreenedIncomingCall(number, receivedAt) }
-            }
-        }
+        ScreenedCallWork(
+            scope = entry.applicationScope(),
+            decide = { caller, respond -> entry.callScreeningCoordinator().decide(caller, respond) },
+            launchWork = { work -> entry.receiverWorkLauncher().launch("call_screening", work) },
+            deliverRejected = { caller, at -> entry.phoneEventIngress().onScreenedIncomingCall(caller, at) },
+        ).start(number, System.currentTimeMillis(), ::answer)
     }
 
     private fun respondSafely(details: Call.Details, op: ScreenCallOp?) {
         runCatching { respondToCall(details, responseFor(op)) }
     }
 
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
-    }
-
     private companion object {
-        const val TAG = "ArgusScreening"
-
         /** Sotto i circa 5 secondi che Android aspetta. */
         const val FALLBACK_MILLIS = 4_000L
 

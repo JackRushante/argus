@@ -27,6 +27,8 @@ class PrefsCallStateStore(context: Context) : CallStateStore {
             state = state,
             number = number,
             sim = readSim(KEY_SIM),
+            heldNumber = readBoundedNumber(KEY_HELD_NUMBER),
+            heldSim = readSim(KEY_HELD_SIM),
             // Le installazioni P2 precedenti non avevano timestamp: 0 le rende stale al primo
             // evento moderno, evitando un CALL_ENDED spurio dopo upgrade/reboot.
             transitionAtMillis = atMillis,
@@ -40,6 +42,7 @@ class PrefsCallStateStore(context: Context) : CallStateStore {
         require(snapshot.transitionAtMillis >= 0) { "phone_transition_time_invalid" }
         require(snapshot.number.isBoundedNumber()) { "phone_number_invalid" }
         require(snapshot.sim.isValidSim()) { "phone_sim_invalid" }
+        require(snapshot.heldNumber.isBoundedNumber() && snapshot.heldSim.isValidSim()) { "phone_held_call_invalid" }
         require(next == null || pending != null) { "phone_pending_next_without_head" }
         val pendingEvent = pending?.let { validPending(it, snapshot) }
         val nextEvent = next?.let { validPending(it, snapshot) }
@@ -50,6 +53,9 @@ class PrefsCallStateStore(context: Context) : CallStateStore {
                 if (snapshot.number == null) remove(KEY_NUMBER) else putString(KEY_NUMBER, snapshot.number)
                 val sim = snapshot.sim
                 if (sim == null) remove(KEY_SIM) else putInt(KEY_SIM, sim)
+                if (snapshot.heldNumber == null) remove(KEY_HELD_NUMBER) else putString(KEY_HELD_NUMBER, snapshot.heldNumber)
+                val heldSim = snapshot.heldSim
+                if (heldSim == null) remove(KEY_HELD_SIM) else putInt(KEY_HELD_SIM, heldSim)
                 if (pending == null || pendingEvent == null) {
                     removePending(HEAD)
                 } else {
@@ -162,6 +168,8 @@ class PrefsCallStateStore(context: Context) : CallStateStore {
         const val KEY_PENDING_EVENT = "pending_call_event"
         const val KEY_PENDING_NUMBER = "pending_call_number"
         const val KEY_SIM = "last_call_sim"
+        const val KEY_HELD_NUMBER = "held_call_number"
+        const val KEY_HELD_SIM = "held_call_sim"
         const val KEY_PENDING_SIM = "pending_call_sim"
         private val HEAD = PendingSlot(KEY_PENDING_ID, KEY_PENDING_EVENT, KEY_PENDING_NUMBER, KEY_PENDING_SIM)
         private val NEXT = PendingSlot(

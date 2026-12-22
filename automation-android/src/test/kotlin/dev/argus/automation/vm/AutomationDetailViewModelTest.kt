@@ -42,6 +42,9 @@ import dev.argus.data.entities.AuditEntity
 import dev.argus.data.entities.AutomationEntity
 import dev.argus.data.entities.ScheduledTimeAlarmEntity
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.OutputKind
+import dev.argus.engine.model.OutputSpec
 import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.ApprovalFingerprints
 import dev.argus.engine.model.ArgusJson
@@ -93,6 +96,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -167,6 +171,26 @@ class AutomationDetailViewModelTest {
             audit.events.none { it.kind != AuditKind.RULE_DELETED },
             "il delete non produce altri eventi audit",
         )
+    }
+
+    @Test
+    fun `the closing event waits for a screen that is being rebuilt`() = runTest {
+        seedArmedAutomation("a1")
+        val store = RoomAutomationStore(db.automationDao())
+        val viewModel = viewModel("a1", store, DetailAuditRecorder())
+        awaitUntil("dettaglio caricato") { viewModel.state.value.detail != null }
+
+        // Nessuno ascolta: è il momento di una rotazione.
+        viewModel.onDelete()
+        awaitUntil("regola eliminata") { viewModel.state.value.detail?.actionInProgress == true }
+        awaitUntil("store vuoto") { kotlinx.coroutines.runBlocking { store.get(AutomationId("a1")) } == null }
+        advanceUntilIdle()
+        val events = mutableListOf<DetailEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect(events::add)
+        }
+
+        awaitUntil("chiusura consegnata dopo") { events.any { it is DetailEvent.Close } }
     }
 
     @Test
@@ -378,6 +402,31 @@ class AutomationDetailViewModelTest {
         assertEquals(
             "At most 30 AI calls each time it runs; minimum cooldown 60 s between two runs",
             many.state.value.detail?.estimatedLlmCallsPerDay,
+        )
+    }
+
+    @Test
+    fun `the AI estimate counts the end actions and the second attempt of constrained replies`() = runTest {
+        val repository = RoomDraftRepository(db)
+        val base = generativeDraft("span")
+        val constrained = base.draft.actions.map {
+            (it as Action.InvokeLlm).copy(output = OutputSpec(OutputKind.CHOICE, listOf("si", "no")))
+        }
+        assertIs<DraftWriteResult.Saved>(
+            repository.create(
+                base.copy(
+                    draft = base.draft.copy(exit = ExitSpec(Trigger.Immediate, actions = constrained)),
+                ),
+            ),
+        )
+        val source = RenderLanguageSource { RenderLanguage.EN }
+
+        val viewModel = viewModel("draft-span", RoomAutomationStore(db.automationDao()), DetailAuditRecorder(), languageSource = source)
+        awaitUntil("span loaded") { viewModel.state.value.detail != null }
+
+        assertEquals(
+            "At most 3 AI calls each time it starts and ends; minimum cooldown 60 s between two runs",
+            viewModel.state.value.detail?.estimatedLlmCallsPerDay,
         )
     }
 
@@ -1423,6 +1472,40 @@ class AutomationDetailViewModelTest {
     }
 
     @Test
+    fun `an old code regex gets a proposal that stays a draft until approved`() = runTest {
+        val store = RoomAutomationStore(db.automationDao())
+        val old = Action.CopyToClipboard("(?:^|[^+0-9])([0-9]{4,8})(?:[^0-9]|$)")
+        val armed = persist(
+            Automation(
+                id = AutomationId("armed-otp"),
+                name = "Codice SMS",
+                createdBy = CreatedBy.USER,
+                status = AutomationStatus.ARMED,
+                trigger = Trigger.PhoneState(dev.argus.engine.model.PhoneEvent.SMS_RECEIVED),
+                actions = listOf(old),
+                enabled = true,
+            ),
+        )
+        val repository = RoomDraftRepository(db)
+        val viewModel = viewModel("armed-otp", store, DetailAuditRecorder(), RenderLanguage.EN)
+        awaitUntil("dettaglio caricato") { viewModel.state.value.detail != null }
+        assertTrue(assertNotNull(viewModel.state.value.detail).otpUpgrade)
+        val events = collectEvents(viewModel)
+
+        viewModel.onUseOtpCopy()
+        awaitUntil("bozza di modifica aperta") { events.any { it is DetailEvent.OpenDetail } }
+
+        assertEquals(listOf<Action>(old), assertNotNull(store.get(armed.id)).actions)
+        val opened = events.filterIsInstance<DetailEvent.OpenDetail>().single()
+        val draft = assertNotNull(repository.get(DraftId(opened.id)))
+        assertEquals(armed.approvalFingerprint, draft.baseAutomationFingerprint)
+        assertEquals(
+            Action.CopyToClipboard(extract = dev.argus.engine.model.ClipboardExtract.OTP),
+            draft.draft.actions.single(),
+        )
+    }
+
+    @Test
     fun `a second change app on an armed rule opens the edit that is already waiting`() = runTest {
         val store = RoomAutomationStore(db.automationDao())
         persist(
@@ -1845,4 +1928,5 @@ internal class EnableFailingScheduler(
         }
         return ReconcileReport(emptyList(), emptyList(), emptyList(), listOf(AutomationId(automationId)))
     }
+
 }

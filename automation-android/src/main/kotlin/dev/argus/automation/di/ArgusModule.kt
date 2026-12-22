@@ -122,6 +122,7 @@ import dev.argus.automation.manual.ManualWorkLauncher
 import dev.argus.automation.manual.PrefsAutomationPauseStore
 import dev.argus.automation.labels.LabelAwarePause
 import dev.argus.automation.labels.LabelPauseStore
+import dev.argus.automation.labels.LabelsSnapshot
 import dev.argus.automation.labels.PrefsLabelPauseStore
 import dev.argus.automation.labels.RoomRuleLabelDirectory
 import dev.argus.automation.labels.RuleLabelDirectory
@@ -293,6 +294,7 @@ import dev.argus.shizuku.ShizukuPrivilegedShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -656,11 +658,13 @@ object ArgusModule {
         engine: Engine,
         state: LazyDeviceStateProvider,
         frame: DispatchFrame,
+        spans: dev.argus.automation.span.PrefsSpanStore,
     ): CalendarTriggerCoordinator = CalendarTriggerCoordinator(
         store = store,
         source = source,
         firedStore = PrefsCalendarFiredStore(context),
         alarms = AndroidCalendarAlarmScheduler(context),
+        openSince = { id -> spans.get(id)?.startedAtMillis },
         dispatch = { envelope -> frame.run { engine.onTrigger(envelope) { request -> state.current(request) } } },
     )
 
@@ -1113,6 +1117,7 @@ object ArgusModule {
         callerScope: dev.argus.automation.telephony.CallerScopeLog,
         spans: dev.argus.automation.span.PrefsSpanStore,
         spanDevice: dev.argus.automation.span.AndroidSpanDevice,
+        restoreAlerts: dev.argus.engine.runtime.SpanRestoreAlerts,
     ): Engine = Engine(
         store = store,
         executor = executor,
@@ -1134,6 +1139,7 @@ object ArgusModule {
         // 0.8: regole-intervallo («finché…, poi rimetti com'era»): stato persistito e lettura dei valori di prima.
         spans = spans,
         spanDevice = spanDevice,
+        restoreAlerts = restoreAlerts,
         now = System::currentTimeMillis,
     )
 
@@ -1152,9 +1158,10 @@ object ArgusModule {
     fun spanDevice(
         @ApplicationContext context: Context,
         state: DeviceStateSnapshotProvider,
+        systemActions: AndroidSystemActionExecutor,
         modes: dagger.Lazy<dev.argus.engine.runtime.UserModeSwitcher>,
     ): dev.argus.automation.span.AndroidSpanDevice =
-        dev.argus.automation.span.AndroidSpanDevice(context, state) { modes.get() }
+        dev.argus.automation.span.AndroidSpanDevice(context, state, systemActions) { modes.get() }
 
     /** 0.8: domande in attesa (confirm, ask), cifrate con la chiave delle risposte differite. */
     @Provides
@@ -1552,6 +1559,7 @@ object ArgusModule {
         backend: GeofenceBackend,
         location: CurrentLocationProvider,
         ingress: GeofenceEventIngress,
+        launcher: ReceiverWorkLauncher,
     ): GeofenceCoordinator = GeofenceCoordinator(
         store,
         state,
@@ -1559,6 +1567,7 @@ object ArgusModule {
         location,
         ingress,
         continuity = AndroidGeofenceContinuity(context),
+        recoveryLauncher = RecoveryLauncher { block -> launcher.launch("geofence_recovery", block) },
     )
 
     @Provides
@@ -1591,6 +1600,7 @@ object ArgusModule {
         audit: AuditSink,
         oneShotConsumptions: OneShotConsumptionRegistry,
         launcher: ReceiverWorkLauncher,
+        exit: SpanExitTimeAlarms,
         @ApplicationContext context: Context,
     ): TimeAlarmCoordinator =
         TimeAlarmCoordinator(
@@ -1606,6 +1616,8 @@ object ArgusModule {
             recoveryLauncher = RecoveryLauncher { block -> launcher.launch("time_recovery", block) },
             // 0.8: le regole next_alarm leggono la prossima sveglia a ogni pianificazione.
             nextAlarmAt = AndroidNextAlarmClock(context)::nextAlarmAt,
+            // 0.8.2: un inizio in ritardo non parte se la sua fine è già passata.
+            exits = exit.coordinator,
         )
 
     /**
@@ -1687,7 +1699,22 @@ object ArgusModule {
         storage: DirectBootStorage,
         audit: AuditSink,
         @ApplicationScope scope: CoroutineScope,
-    ): BeforeUnlockCopyWriter = BeforeUnlockCopyWriter(store, optIns, storage, audit, System::currentTimeMillis, scope)
+        pause: LabelAwarePause,
+        global: AutomationPauseStore,
+        labels: RuleLabelDirectory,
+    ): BeforeUnlockCopyWriter = BeforeUnlockCopyWriter(
+        store,
+        optIns,
+        storage,
+        audit,
+        System::currentTimeMillis,
+        scope,
+        pause = pause,
+        // Etichette illeggibili: la pausa globale si segue comunque.
+        pauseChanges = combine(global.paused, labels.snapshot.catch { emit(LabelsSnapshot()) }) { paused, snapshot ->
+            paused to snapshot
+        },
+    )
 
     @Provides
     @Singleton

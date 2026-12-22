@@ -17,6 +17,8 @@ data class FireContext(
     val priority: Int = 0,
     /** Path P4 user-readable; per le regole flat coincide con l'indice one-based. */
     val actionPath: String = (actionIndex + 1).toString(),
+    /** La parte della regola che sta eseguendo: con [SpanPhase.EXIT] l'azione è fra quelle di fine. */
+    val phase: SpanPhase = SpanPhase.START,
 ) {
     init {
         require(actionIndex >= 0) { "actionIndex non può essere negativo" }

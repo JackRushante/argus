@@ -9,7 +9,7 @@ import java.util.IdentityHashMap
  * I package SOSTITUIBILI sono quelli letterali e ben formati ([AppPackagePolicy]) di: trigger `app_event`,
  * `launch_app`, `app_control`, `app_permission` e `ui_steps.pkg`. Ognuno ha uno [Ref.slot], il suo numero
  * d'ordine in una visita deterministica: prima il trigger, poi le azioni in profondità (`then` prima di
- * `orElse`, poi il corpo di `while`). Un package che non è un nome valido (per esempio un segnaposto
+ * `orElse`, poi il corpo di `while`), poi nello stesso ordine trigger e azioni della fine ([ExitSpec]). Un package che non è un nome valido (per esempio un segnaposto
  * `${var}`) non ha slot: la UI non può cambiarlo e il controllo di installazione lo ignora.
  *
  * Il package del trigger `notification` non si cambia (è legato alla conversazione), ma l'app deve esistere:
@@ -33,15 +33,16 @@ object AppPackages {
     private class Entry(val ref: Ref, val action: Action?)
 
     /** Package sostituibili della regola, nell'ordine degli slot (0, 1, 2, ...). */
-    fun refs(trigger: Trigger, actions: List<Action>): List<Ref> = entries(trigger, actions).map { it.ref }
+    fun refs(trigger: Trigger, actions: List<Action>, exit: ExitSpec? = null): List<Ref> =
+        entries(trigger, actions, exit).map { it.ref }
 
     /**
      * Slot di ogni AZIONE che nomina un package, per IDENTITÀ dell'istanza (due azioni uguali hanno slot
      * diversi). Il trigger, se nomina un package, ha lo slot 0 e non compare qui.
      */
-    fun slotsByAction(trigger: Trigger, actions: List<Action>): Map<Action, Int> {
+    fun slotsByAction(trigger: Trigger, actions: List<Action>, exit: ExitSpec? = null): Map<Action, Int> {
         val map = IdentityHashMap<Action, Int>()
-        entries(trigger, actions).forEach { entry -> entry.action?.let { map[it] = entry.ref.slot } }
+        entries(trigger, actions, exit).forEach { entry -> entry.action?.let { map[it] = entry.ref.slot } }
         return map
     }
 
@@ -53,33 +54,41 @@ object AppPackages {
      * Tutti i package che devono esistere sul telefono perché la regola funzioni, senza doppioni e
      * nell'ordine di comparsa: i sostituibili più quello del trigger `notification`.
      */
-    fun packagesToCheck(trigger: Trigger, actions: List<Action>): List<String> {
+    fun packagesToCheck(trigger: Trigger, actions: List<Action>, exit: ExitSpec? = null): List<String> {
         val all = ArrayList<String>()
-        if (trigger is Trigger.Notification && AppPackagePolicy.valid(trigger.pkg)) all += trigger.pkg
-        refs(trigger, actions).forEach { all += it.pkg }
+        for (listened in listOfNotNull(trigger, exit?.trigger)) {
+            if (listened is Trigger.Notification && AppPackagePolicy.valid(listened.pkg)) all += listened.pkg
+        }
+        refs(trigger, actions, exit).forEach { all += it.pkg }
         return all.distinct()
     }
 
     /** Trigger e azioni dopo la sostituzione. */
-    data class Replaced(val trigger: Trigger, val actions: List<Action>)
+    data class Replaced(val trigger: Trigger, val actions: List<Action>, val exit: ExitSpec? = null)
 
     /**
      * Sostituisce il package dello [slot] con [newPackage]. Null se lo slot non esiste o se il nuovo nome
      * non è un package valido. Tutto il resto della regola resta identico.
      */
-    fun replace(trigger: Trigger, actions: List<Action>, slot: Int, newPackage: String): Replaced? {
+    fun replace(
+        trigger: Trigger,
+        actions: List<Action>,
+        slot: Int,
+        newPackage: String,
+        exit: ExitSpec? = null,
+    ): Replaced? {
         if (!AppPackagePolicy.valid(newPackage)) return null
-        if (refs(trigger, actions).none { it.slot == slot }) return null
+        if (refs(trigger, actions, exit).none { it.slot == slot }) return null
         var counter = 0
         fun next(): Int = counter++
-        val newTrigger = if (triggerSlot(trigger) != null && next() == slot) {
-            when (trigger) {
-                is Trigger.AppEvent -> trigger.copy(pkg = newPackage)
-                is Trigger.AppUsage -> trigger.copy(pkg = newPackage)
-                else -> trigger
+        fun rebuildTrigger(old: Trigger): Trigger = if (triggerSlot(old) != null && next() == slot) {
+            when (old) {
+                is Trigger.AppEvent -> old.copy(pkg = newPackage)
+                is Trigger.AppUsage -> old.copy(pkg = newPackage)
+                else -> old
             }
         } else {
-            trigger
+            old
         }
 
         fun rebuild(list: List<Action>, depth: Int): List<Action> {
@@ -111,10 +120,17 @@ object AppPackages {
             }
         }
 
-        return Replaced(newTrigger, rebuild(actions, 0))
+        // L'ordine delle chiamate è quello degli slot: inizio, poi fine.
+        val newTrigger = rebuildTrigger(trigger)
+        val newActions = rebuild(actions, 0)
+        val newExit = exit?.let {
+            val end = rebuildTrigger(it.trigger)
+            it.copy(trigger = end, actions = rebuild(it.actions, 0))
+        }
+        return Replaced(newTrigger, newActions, newExit)
     }
 
-    private fun entries(trigger: Trigger, actions: List<Action>): List<Entry> {
+    private fun entries(trigger: Trigger, actions: List<Action>, exit: ExitSpec?): List<Entry> {
         val out = ArrayList<Entry>()
         fun add(kind: Kind, pkg: String?, action: Action?) {
             if (pkg != null && AppPackagePolicy.valid(pkg)) out += Entry(Ref(out.size, kind, pkg), action)
@@ -139,6 +155,10 @@ object AppPackages {
             }
         }
         walk(actions, 0)
+        if (exit != null) {
+            triggerPackage(exit.trigger)?.let { (kind, pkg) -> add(kind, pkg, null) }
+            walk(exit.actions, 0)
+        }
         return out
     }
 }

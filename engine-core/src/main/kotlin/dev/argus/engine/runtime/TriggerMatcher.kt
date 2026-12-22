@@ -4,6 +4,16 @@ import dev.argus.engine.model.*
 /** Verifica che un evento runtime soddisfi lo spec del trigger.
  *  I trigger schedulati (Time/Geofence) portano già l'automationId, quindi il match sullo spec è banale. */
 class TriggerMatcher {
+    /**
+     * Come [matches], per la parte della regola che l'evento avvierebbe. Il ritorno a «nessuna modalità» è un cambio
+     * di modalità solo per la fine di un intervallo: una regola che parte «a un cambio qualsiasi» parte quando si
+     * entra in una modalità, come sempre.
+     */
+    fun matches(spec: Trigger, event: TriggerEvent, phase: SpanPhase): Boolean =
+        !(phase == SpanPhase.START && event is TriggerEvent.UserModeChanged && event.to == null) &&
+            !(event is TriggerEvent.AppUsageChanged && event.phase != null && event.phase != phase) &&
+            matches(spec, event)
+
     fun matches(spec: Trigger, event: TriggerEvent): Boolean = when {
         spec is Trigger.Time && event is TriggerEvent.TimeFired -> true
         // ImmediateFired accettato SOLO su una regola immediate (id/fingerprint verificati a monte

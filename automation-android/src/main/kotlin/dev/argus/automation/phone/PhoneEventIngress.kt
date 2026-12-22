@@ -15,6 +15,9 @@ data class CallStateSnapshot(
     val transitionAtMillis: Long,
     /** SIM 1|2 della chiamata in corso (0.4.1), `null` se non nota. */
     val sim: Int? = null,
+    /** 0.8.2: numero e SIM della telefonata già in corso mentre ne squilla un'altra, `null` se non c'è o non noti. */
+    val heldNumber: String? = null,
+    val heldSim: Int? = null,
 )
 
 interface CallStateStore {
@@ -106,13 +109,18 @@ class PhoneEventIngress(
                 return@run
             }
 
-            val retainedNumber = number ?: previous?.number
-            val retainedSim = sim ?: previous?.sim
+            // Uno squillo è una chiamata nuova: numero e SIM di quella già in corso non sono i suoi (0.8.2). Quelli si
+            // tengono da parte e tornano validi quando lo squillo finisce e la telefonata prosegue.
+            val ringing = state == STATE_RINGING
+            val retainedNumber = number ?: if (ringing) null else previous?.heldNumber ?: previous?.number
+            val retainedSim = sim ?: if (ringing) null else previous?.heldSim ?: previous?.sim
             val snapshot = CallStateSnapshot(
                 state = state,
                 number = retainedNumber.takeUnless { state == STATE_IDLE },
                 transitionAtMillis = safeAtMillis,
                 sim = retainedSim.takeUnless { state == STATE_IDLE },
+                heldNumber = previous?.number.takeIf { ringing },
+                heldSim = previous?.sim.takeIf { ringing },
             )
             val envelope = when {
                 state == STATE_RINGING -> parser.parse(

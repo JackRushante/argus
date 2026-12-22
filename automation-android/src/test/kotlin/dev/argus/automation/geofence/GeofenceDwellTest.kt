@@ -134,12 +134,13 @@ class GeofenceDwellTest {
 
         // Nuovo processo, prima della scadenza: la sveglia torna (un riavvio del telefono la cancella).
         val early = World(now = first.now + 1_000, dwellStore = PrefsGeofenceDwellStore(context), state = first.state)
-        assertEquals(emptyList(), early.ingress.recoverDwells(setOf(id)))
+        assertEquals(emptyList(), early.ingress.resumeDwells(setOf(id)))
         assertEquals(due, early.timer.scheduled[id])
 
         // Nuovo processo dopo la scadenza: si ricontrolla subito.
         val late = World(now = due + 5_000, dwellStore = PrefsGeofenceDwellStore(context), state = first.state)
-        assertEquals(listOf(id), late.ingress.recoverDwells(setOf(id)))
+        assertEquals(listOf(id), late.ingress.resumeDwells(setOf(id)))
+        assertTrue(late.ingress.onDwellDue(id))
         assertEquals(Transition.DWELL, (late.delivered.single().event as TriggerEvent.GeofenceTransitioned).transition)
         assertNull(PrefsGeofenceDwellStore(context).get(id))
     }

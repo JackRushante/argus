@@ -1,5 +1,7 @@
 package dev.argus.automation
 
+import dev.argus.engine.runtime.SpanPhase
+import dev.argus.engine.model.ExitSpec
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.ApprovalFingerprints
 import dev.argus.engine.model.Automation
@@ -1534,6 +1536,111 @@ class TimeAlarmCoordinatorTest {
             phase = dev.argus.engine.runtime.SpanPhase.EXIT,
         )
         assertTrue(onlyStart.reconcile(ReconcileReason.APP_START).scheduled.isEmpty())
+    }
+
+    // --- 0.8.2 (AM-2): recuperi di una regola-intervallo ---
+
+    private fun spanRule(start: Trigger.Time, end: Trigger): Automation {
+        val unsigned = automation(start).copy(exit = ExitSpec(end), approvalFingerprint = null)
+        return unsigned.copy(approvalFingerprint = ApprovalFingerprints.of(unsigned))
+    }
+
+    private fun utc(text: String) = Instant.parse(text).toEpochMilli()
+
+    /** I due coordinatori veri all'accensione, coi recuperi in background eseguiti nell'ordine in cui arrivano. */
+    private inner class Boot(
+        val rule: Automation,
+        startDue: String?,
+        endDue: String?,
+        val at: String,
+        nextAlarm: Long? = null,
+        reversed: Boolean = false,
+    ) {
+        val events = mutableListOf<String>()
+        val startState = FakeTimeAlarmStateStore(*listOfNotNull(startDue?.let { record(rule, utc(it)) }).toTypedArray())
+        val exitState = FakeTimeAlarmStateStore(*listOfNotNull(endDue?.let { record(rule, utc(it)) }).toTypedArray())
+        private val background = mutableListOf<suspend () -> Unit>()
+        private val launcher = RecoveryLauncher { background += it }
+        private val order = reversed
+        private val dispatcher = TimeEventDispatcher { envelope ->
+            val phase = when (val event = envelope.event) {
+                is TriggerEvent.TimeFired -> event.spanPhase
+                is TriggerEvent.NextAlarmFired -> event.spanPhase
+                else -> null
+            }
+            events += "$phase ${Instant.ofEpochMilli(envelope.id.value.substringAfterLast(':').toLong())}"
+        }
+        val exit = TimeAlarmCoordinator(
+            FakeAutomationStore(rule), exitState, FakeTimeAlarmBackend(), dispatcher, { Instant.parse(at) },
+            recoveryLauncher = launcher, nextAlarmAt = { nextAlarm }, phase = SpanPhase.EXIT,
+        )
+        val start = TimeAlarmCoordinator(
+            FakeAutomationStore(rule), startState, FakeTimeAlarmBackend(), dispatcher, { Instant.parse(at) },
+            recoveryLauncher = launcher, exits = exit,
+        )
+
+        suspend fun run(): List<String> {
+            CoordinatorTimeAlarmRuntime(start, exit).reconcile(ReconcileReason.BOOT)
+            (if (order) background.reversed() else background.toList()).forEach { it() }
+            return events
+        }
+    }
+
+    private val at23 = Trigger.Time(cron = "0 23 * * *", tz = "UTC")
+    private val at7 = Trigger.Time(cron = "0 7 * * *", tz = "UTC")
+
+    @Test
+    fun `a night rule missed as a whole does not start in the morning`() = runTest {
+        for (reversed in listOf(false, true)) {
+            val boot = Boot(spanRule(at23, at7), "2026-07-13T23:00:00Z", "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z", reversed = reversed)
+            assertEquals(emptyList(), boot.run().filter { it.startsWith("START") })
+            assertEquals(utc("2026-07-14T23:00:00Z"), boot.startState.get(boot.rule.id)?.eventAtMillis)
+            assertEquals(utc("2026-07-15T07:00:00Z"), boot.exitState.get(boot.rule.id)?.eventAtMillis)
+        }
+    }
+
+    @Test
+    fun `a missed start still in its span is recovered`() = runTest {
+        val boot = Boot(spanRule(at23, at7), "2026-07-13T23:00:00Z", "2026-07-14T07:00:00Z", "2026-07-14T02:00:00Z")
+        assertEquals(listOf("START 2026-07-13T23:00:00Z"), boot.run())
+    }
+
+    @Test
+    fun `the end of the span before comes first, whatever the order of the recoveries`() = runTest {
+        for (reversed in listOf(false, true)) {
+            // Intervallo aperto il 13 sera; spento dalle 2 alle 23:30 del 14: dovute la fine delle 7 e l'inizio delle 23.
+            val boot = Boot(spanRule(at23, at7), "2026-07-14T23:00:00Z", "2026-07-14T07:00:00Z", "2026-07-14T23:30:00Z", reversed = reversed)
+            assertEquals(listOf("EXIT 2026-07-14T07:00:00Z", "START 2026-07-14T23:00:00Z"), boot.run())
+        }
+    }
+
+    @Test
+    fun `after days switched off only the span of tonight starts`() = runTest {
+        val boot = Boot(spanRule(at23, at7), "2026-07-11T23:00:00Z", "2026-07-12T07:00:00Z", "2026-07-14T23:30:00Z")
+        assertEquals(listOf("EXIT 2026-07-12T07:00:00Z", "START 2026-07-14T23:00:00Z"), boot.run())
+    }
+
+    @Test
+    fun `a span until the alarm does not start after the alarm rang, and its late end always arrives`() = runTest {
+        for (reversed in listOf(false, true)) {
+            val boot = Boot(
+                spanRule(at23, Trigger.NextAlarm(0)), "2026-07-13T23:00:00Z", "2026-07-14T06:30:00Z", "2026-07-14T09:00:00Z",
+                nextAlarm = utc("2026-07-15T06:30:00Z"), reversed = reversed,
+            )
+            // La fine ha più di 10 minuti di ritardo ma si consegna lo stesso: chiude un intervallo aperto prima.
+            assertEquals(listOf("EXIT 2026-07-14T06:30:00Z"), boot.run())
+            assertEquals(utc("2026-07-15T06:30:00Z"), boot.exitState.get(boot.rule.id)?.eventAtMillis)
+        }
+    }
+
+    @Test
+    fun `an alarm of the start delivered after its end is skipped too`() = runTest {
+        val rule = spanRule(at23, at7)
+        val boot = Boot(rule, "2026-07-13T23:00:00Z", "2026-07-14T07:00:00Z", "2026-07-14T07:20:00Z")
+        val result = boot.start.onAlarm(rule.id, requireNotNull(rule.approvalFingerprint), utc("2026-07-13T23:00:00Z"))
+        assertEquals(AlarmDeliveryResult.Ignored, result)
+        assertEquals(listOf("EXIT 2026-07-14T07:00:00Z"), boot.events)
+        assertEquals(utc("2026-07-14T23:00:00Z"), boot.startState.get(rule.id)?.eventAtMillis)
     }
 
     private fun coordinator(

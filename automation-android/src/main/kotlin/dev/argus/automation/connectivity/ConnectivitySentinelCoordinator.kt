@@ -95,7 +95,7 @@ class ConnectivitySentinelCoordinator(
             armed.mapNotNull { automation ->
                 val trigger = automation.listenedTrigger<Trigger.AppUsage>() ?: return@mapNotNull null
                 val fingerprint = automation.approvalFingerprint ?: return@mapNotNull null
-                AppUsageWatch(automation.id, fingerprint, trigger.pkg, trigger.minutes)
+                AppUsageWatch(automation.id, fingerprint, trigger.pkg, trigger.minutes, ends = automation.trigger !is Trigger.AppUsage)
             },
         )
         // 0.8: gli intent attesi, prima delle sorgenti: chi registra il receiver legge già l'insieme aggiornato.

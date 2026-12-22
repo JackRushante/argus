@@ -9,6 +9,11 @@ import dev.argus.automation.notification.NotificationReplyGateway
 import dev.argus.automation.notification.ReplyBurst
 import dev.argus.automation.notification.BurstMessage
 import dev.argus.automation.notification.ReplyBurstSource
+import dev.argus.engine.model.ConnState
+import dev.argus.engine.model.ConnMedium
+import dev.argus.engine.model.DndMode
+import dev.argus.engine.runtime.SpanPhase
+import dev.argus.engine.model.ExitSpec
 import dev.argus.engine.brain.ActResult
 import dev.argus.engine.brain.Brain
 import dev.argus.engine.brain.CapabilityManifest
@@ -783,6 +788,43 @@ class GenerativeActionLaneTest {
         assertEquals(ActionJournalOutcome.SUCCEEDED, fixture.journal.completions.single().outcome)
     }
 
+    /** AI-3 / AS-4: un'azione AI fra quelle di fine si cerca nella fine, con la policy della fine. */
+    @Test
+    fun `an AI action among the end actions of a span is delivered`() = runTest {
+        val action = notificationAction()
+        val automation = endingWith(action)
+        val fixture = fixture(action = action, automation = automation, context = endContext(automation))
+        fixture.lane.trySubmit(fixture.context, fixture.action)
+        fixture.journal.ready()
+        runCurrent()
+
+        assertEquals("risposta", fixture.notifier.calls.single().text)
+        assertEquals(ActionJournalOutcome.SUCCEEDED, fixture.journal.completions.single().outcome)
+        assertEquals(setOf(SpanPhase.EXIT), fixture.policy.phases.toSet())
+    }
+
+    @Test
+    fun `an AI capture among the end actions of a span answers too`() = runTest {
+        val action = captureOnlyAction()
+        val automation = endingWith(action)
+        val context = endContext(automation)
+        val fixture = fixture(action = action, automation = automation, context = context)
+        assertEquals("risposta", fixture.lane.submitAndAwait(context, action, emptyList()).text)
+        assertEquals(setOf(SpanPhase.EXIT), fixture.policy.phases.toSet())
+    }
+
+    @Test
+    fun `an end action is never taken for a start action at the same place`() = runTest {
+        val action = notificationAction()
+        val automation = endingWith(action)
+        val fixture = fixture(action = action, automation = automation, context = endContext(automation).copy(phase = SpanPhase.START))
+        fixture.lane.trySubmit(fixture.context, fixture.action)
+        fixture.journal.ready()
+        runCurrent()
+        assertEquals("action_changed", fixture.journal.completions.single().errorCode)
+        assertEquals(0, fixture.brain.calls)
+    }
+
     @Test
     fun `local notification deliver fails when the notifier throws`() = runTest {
         val action = notificationAction()
@@ -1368,7 +1410,12 @@ class GenerativeActionLaneTest {
 
     private class MutableFirePolicy : FirePolicy {
         var decision: FirePolicyDecision = FirePolicyDecision.Allow
+        val phases = mutableListOf<SpanPhase>()
         override suspend fun evaluate(automation: Automation, event: TriggerEvent) = decision
+        override suspend fun evaluate(automation: Automation, event: TriggerEvent, phase: SpanPhase): FirePolicyDecision {
+            phases += phase
+            return decision
+        }
     }
 
     /** Notifier fake che registra ogni show; se `onShow` è impostato, lo lancia PRIMA di registrare
@@ -1525,6 +1572,24 @@ class GenerativeActionLaneTest {
             )
             return unsigned.copy(approvalFingerprint = ApprovalFingerprints.of(unsigned))
         }
+
+        /** Una regola-intervallo che all'inizio mette «Non disturbare» e alla fine esegue [action]. */
+        fun endingWith(action: Action): Automation {
+            val unsigned = approvedAutomation(
+                Action.SetDnd(DndMode.PRIORITY),
+                trigger = Trigger.Connectivity(ConnMedium.WIFI, ConnState.CONNECTED),
+            ).copy(
+                approvalFingerprint = null,
+                exit = ExitSpec(Trigger.Connectivity(ConnMedium.WIFI, ConnState.DISCONNECTED), actions = listOf(action)),
+            )
+            return unsigned.copy(approvalFingerprint = ApprovalFingerprints.of(unsigned))
+        }
+
+        fun endContext(automation: Automation): FireContext = context(
+            automation,
+            requireNotNull(automation.exit).actions.single(),
+            event = TriggerEvent.ConnectivityChanged(ConnMedium.WIFI, ConnState.DISCONNECTED, null),
+        ).copy(phase = SpanPhase.EXIT)
 
         fun context(
             automation: Automation,

@@ -96,6 +96,18 @@ class AndroidSystemActionExecutor(
         if (written) ActionResult.Success else ActionResult.Failure("settings_write_failed")
     }
 
+    /**
+     * La luminosità com'era, nel valore [raw] letto dal telefono (la scala non è 0..255 su tutti i telefoni) e nella
+     * sua modalità: la fine di una regola-intervallo. Prima il valore, poi la modalità, così l'automatica riparte da lì.
+     */
+    suspend fun restoreBrightness(raw: Int, auto: Boolean): ActionResult = guarded {
+        if (raw < 0) return ActionResult.Failure("action_invalid")
+        if (!settings.canWrite()) return ActionResult.Failure(WRITE_SETTINGS_UNAVAILABLE)
+        val written = settings.putInt(BRIGHTNESS, raw) &&
+            settings.putInt(BRIGHTNESS_MODE, if (auto) BRIGHTNESS_MODE_AUTOMATIC else BRIGHTNESS_MODE_MANUAL)
+        if (written) ActionResult.Success else ActionResult.Failure("settings_write_failed")
+    }
+
     /** Rotazione automatica dello schermo on/off. */
     suspend fun setRotation(auto: Boolean): ActionResult = guarded {
         if (!settings.canWrite()) return ActionResult.Failure(WRITE_SETTINGS_UNAVAILABLE)

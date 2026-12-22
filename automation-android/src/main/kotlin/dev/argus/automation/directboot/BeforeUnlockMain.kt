@@ -29,6 +29,7 @@ import dev.argus.engine.runtime.ActionJournalOutcome
 import dev.argus.engine.runtime.AuditEvent
 import dev.argus.engine.runtime.AuditKind
 import dev.argus.engine.runtime.AuditSink
+import dev.argus.engine.runtime.AutomationPause
 import dev.argus.engine.runtime.AutomationStore
 import dev.argus.engine.runtime.ExecutionCompletion
 import dev.argus.engine.runtime.ExecutionIdFactory
@@ -42,8 +43,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,7 +60,8 @@ import kotlinx.coroutines.sync.withLock
  * Keeps the device-encrypted copy equal to the opted-in rules that qualify and are armed, rewriting it whenever a rule
  * or an option changes. An option bound to another revision (the rule was re-approved) or to a rule that no longer
  * qualifies switches itself off, with a note in the Log; a deleted rule loses it silently. A disarmed rule keeps the
- * option but leaves the copy until it is armed again.
+ * option but leaves the copy until it is armed again, and so does a paused one ([pause]: all the rules, or its group)
+ * until it is resumed: the locked path cannot read the pauses.
  */
 class BeforeUnlockCopyWriter(
     private val store: AutomationStore,
@@ -66,6 +70,9 @@ class BeforeUnlockCopyWriter(
     private val audit: AuditSink,
     private val now: () -> Long,
     private val scope: CoroutineScope,
+    private val pause: AutomationPause = AutomationPause.NEVER,
+    /** Emits when a pause, or the groups of a rule, may have changed. */
+    private val pauseChanges: Flow<Any?> = flowOf(Unit),
 ) {
     private val mutex = Mutex()
     private var written = false
@@ -74,7 +81,7 @@ class BeforeUnlockCopyWriter(
     /** Main process only, once: the copy then follows the rules and the options for the life of the process. */
     fun start() {
         scope.launch {
-            combine(store.observeAll(), optIns.optIns) { rules, opted -> rules to opted }
+            combine(store.observeAll(), optIns.optIns, pauseChanges) { rules, opted, _ -> rules to opted }
                 .catch { error -> if (error is CancellationException) throw error }
                 .collect { (rules, opted) ->
                     try {
@@ -97,6 +104,7 @@ class BeforeUnlockCopyWriter(
                 rule == null -> optIns.remove(id)
                 rule.approvalFingerprint != fingerprint -> switchOff(id, BeforeUnlockCodes.OFF_RULE_CHANGED)
                 !DirectBootPolicy.qualifies(rule) -> switchOff(id, BeforeUnlockCodes.OFF_NOT_QUALIFYING)
+                pause.pauseCodeFor(id) != null -> Unit
                 entries.size < DirectBootCopy.MAX_RULES -> DirectBootCopy.entryFor(rule)?.let(entries::add)
             }
         }

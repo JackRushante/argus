@@ -106,9 +106,13 @@ sealed interface SpanValue {
     @Serializable @SerialName("percent")
     data class Percent(val level: Int) : SpanValue
 
-    /** Luminosità in percentuale (0..100, come [Action.SetBrightness]) e modalità automatica. */
+    /**
+     * Luminosità e modalità automatica. [raw] è il valore del telefono, quello che si rimette: la sua scala non è
+     * 0..255 su tutti i telefoni. [level] è la percentuale più vicina (0..100, come [Action.SetBrightness]), usata
+     * da sola per i valori registrati dalla 0.8.1, che non avevano [raw].
+     */
     @Serializable @SerialName("brightness")
-    data class Brightness(val level: Int, val auto: Boolean) : SpanValue
+    data class Brightness(val level: Int, val auto: Boolean, val raw: Int? = null) : SpanValue
 
     @Serializable @SerialName("ringer")
     data class Ringer(val mode: String) : SpanValue
@@ -130,9 +134,12 @@ sealed interface SpanValue {
     data class Mode(val name: String?) : SpanValue
 }
 
-/** Un valore registrato all'inizio dell'intervallo, da rimettere alla fine. */
+/**
+ * Un valore registrato all'inizio dell'intervallo, da rimettere alla fine. [order] cresce a ogni registrazione, fra
+ * tutte le regole: dice chi ha cambiato lo stesso valore dopo chi (0 = registrato dalla 0.8.1, che non lo teneva).
+ */
 @Serializable
-data class SpanRecord(val slot: SpanSlot, val value: SpanValue)
+data class SpanRecord(val slot: SpanSlot, val value: SpanValue, val order: Long = 0)
 
 /** Un passo di ripristino: un'azione tipata già approvata nella sua forma, o il ritorno a «nessuna modalità». */
 sealed interface SpanRestoreStep {
@@ -140,6 +147,9 @@ sealed interface SpanRestoreStep {
 
     /** `set_user_mode` non ha un valore per «nessuna modalità»: il motore lo chiede alla sua porta. */
     data object ClearUserMode : SpanRestoreStep
+
+    /** La luminosità grezza, che `set_brightness` (in percentuale) non sa scrivere: anche questo lo fa la porta. */
+    data class RawBrightness(val raw: Int, val auto: Boolean) : SpanRestoreStep
 }
 
 /**
@@ -214,6 +224,13 @@ object SpanPolicy {
     }
 
     /**
+     * Lo stesso valore letto due volte. Con la luminosità automatica il livello lo cambia il telefono da solo: conta
+     * solo che sia ancora automatica.
+     */
+    fun same(first: SpanValue, second: SpanValue): Boolean =
+        first == second || (first is SpanValue.Brightness && second is SpanValue.Brightness && first.auto && second.auto)
+
+    /**
      * I passi che rimettono [record], nell'ordine in cui si eseguono; null se il valore non è della forma del
      * suo slot (un record corrotto o di un'altra versione non si rimette mai a caso).
      */
@@ -228,9 +245,14 @@ object SpanPolicy {
             SpanSlot.Dnd -> (value as? SpanValue.Dnd)?.let { run(Action.SetDnd(it.mode)) }
             // Prima il livello (che passa alla luminosità manuale), poi, se era automatica, di nuovo automatica.
             SpanSlot.Brightness -> (value as? SpanValue.Brightness)?.takeIf { it.level in 0..100 }?.let {
-                buildList {
-                    add(SpanRestoreStep.Run(Action.SetBrightness(level = it.level)))
-                    if (it.auto) add(SpanRestoreStep.Run(Action.SetBrightness(auto = true)))
+                val raw = it.raw
+                when {
+                    raw == null -> buildList {
+                        add(SpanRestoreStep.Run(Action.SetBrightness(level = it.level)))
+                        if (it.auto) add(SpanRestoreStep.Run(Action.SetBrightness(auto = true)))
+                    }
+                    raw >= 0 -> listOf(SpanRestoreStep.RawBrightness(raw, it.auto))
+                    else -> null
                 }
             }
             SpanSlot.Rotation -> flag(value)?.let { run(Action.SetRotation(it)) }
@@ -278,20 +300,13 @@ object SpanPolicy {
     }
 }
 
-/** I trigger da ascoltare per la regola: il suo e, per una regola-intervallo, quello di fine. */
+/** I trigger da ascoltare per la regola (vedi [allTriggers]). */
 val Automation.listenedTriggers: List<Trigger>
-    get() = listOfNotNull(trigger, exit?.trigger)
+    get() = allTriggers
 
 /** Come [Automation.listenedTriggers], per una bozza (permessi e capacità chiesti all'approvazione). */
 val AutomationDraft.listenedTriggers: List<Trigger>
-    get() = listOfNotNull(trigger, exit?.trigger)
-
-/** Tutte le azioni della regola: quelle d'inizio e quelle di fine. */
-val Automation.allActions: List<Action>
-    get() = actions + exit?.actions.orEmpty()
-
-val AutomationDraft.allActions: List<Action>
-    get() = actions + exit?.actions.orEmpty()
+    get() = allTriggers
 
 /** Il primo trigger della regola del tipo [T] (inizio, poi fine): per le sorgenti con una registrazione per regola. */
 inline fun <reified T : Trigger> Automation.listenedTrigger(): T? = listenedTriggers.firstNotNullOfOrNull { it as? T }

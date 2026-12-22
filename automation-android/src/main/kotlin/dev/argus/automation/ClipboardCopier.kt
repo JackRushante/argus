@@ -13,6 +13,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.argus.engine.model.PhoneEvent
 import dev.argus.engine.runtime.ActionResult
 import dev.argus.engine.runtime.TriggerEvent
+import dev.argus.engine.safety.OtpExtractor
 import dev.argus.engine.safety.SafeExtractionRegex
 import java.util.UUID
 
@@ -20,6 +21,9 @@ import java.util.UUID
 interface ClipboardCopier {
     /** copy_to_clipboard: estrae il payload dal trigger (SMS/notifica) e lo scrive negli appunti. */
     fun copy(event: TriggerEvent, extractionRegex: String?): ActionResult
+
+    /** copy_to_clipboard con `extract: "OTP"`; chi non la implementa la rifiuta. */
+    fun copyOtp(event: TriggerEvent): ActionResult = ActionResult.Failure("clipboard_write_failed")
 
     /** copy_text: scrive negli appunti una stringa LETTERALE già risolta (nessun trigger richiesto). */
     fun copyLiteral(text: String): ActionResult
@@ -57,14 +61,21 @@ class AndroidClipboardCopier(
         processStarts.register(::onProcessStarted)
     }
 
+    private fun textOf(event: TriggerEvent): String? = when (event) {
+        is TriggerEvent.PhoneStateChanged -> event.smsText.takeIf { event.event == PhoneEvent.SMS_RECEIVED }
+        is TriggerEvent.NotificationPosted -> event.text
+        else -> null
+    }?.takeIf(String::isNotBlank)
+
+    override fun copyOtp(event: TriggerEvent): ActionResult {
+        val payload = textOf(event) ?: return ActionResult.Failure("clipboard_source_missing")
+        // Nessun codice = appunti intatti ed esito neutro, non un guasto della regola.
+        val code = OtpExtractor.extract(payload) ?: return ActionResult.SuccessWithDetail(OtpExtractor.NO_CODE)
+        return writeClip(code)
+    }
+
     override fun copy(event: TriggerEvent, extractionRegex: String?): ActionResult {
-        val payload = when (event) {
-            is TriggerEvent.PhoneStateChanged ->
-                event.smsText.takeIf { event.event == PhoneEvent.SMS_RECEIVED }
-            is TriggerEvent.NotificationPosted -> event.text
-            else -> null
-        }?.takeIf(String::isNotBlank)
-            ?: return ActionResult.Failure("clipboard_source_missing")
+        val payload = textOf(event) ?: return ActionResult.Failure("clipboard_source_missing")
 
         val value = if (extractionRegex == null) {
             payload

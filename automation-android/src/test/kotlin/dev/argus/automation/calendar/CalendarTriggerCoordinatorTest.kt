@@ -61,12 +61,19 @@ class CalendarTriggerCoordinatorTest {
         val fired = MemoryFiredStore()
         val alarms = RecordingAlarms()
         val delivered = mutableListOf<TriggerEnvelope>()
+
+        /** L'intervallo della regola, come lo aprirebbe e chiuderebbe il motore. */
+        var openSince: Long? = null
         val coordinator = CalendarTriggerCoordinator(
             store = store,
             source = { _, _ -> instances },
             firedStore = fired,
             alarms = alarms,
-            dispatch = { delivered += it },
+            dispatch = {
+                delivered += it
+                openSince = if ((it.event as TriggerEvent.CalendarEventFired).phase == CalendarPhase.START) openSince ?: clock() else null
+            },
+            openSince = { openSince },
             nowMillis = clock,
         )
     }
@@ -110,6 +117,104 @@ class CalendarTriggerCoordinatorTest {
         )
         harness.coordinator.onAlarm(span.id, span.approvalFingerprint!!)
         assertEquals(2, harness.delivered.size)
+    }
+
+    private fun meetingRule(): Automation {
+        val unsigned = rule("span", Trigger.CalendarEvent(CalendarPhase.START)).copy(
+            exit = dev.argus.engine.model.ExitSpec(Trigger.CalendarEvent(CalendarPhase.END)),
+            approvalFingerprint = null,
+        )
+        return unsigned.copy(approvalFingerprint = ApprovalFingerprints.of(unsigned))
+    }
+
+    private fun Harness.phases() = delivered.map { assertIs<TriggerEvent.CalendarEventFired>(it.event).phase }
+
+    /** La sveglia programmata suona al suo istante (o adesso, se è già passato). */
+    private suspend fun Harness.ring(rule: Automation) {
+        now = maxOf(now, alarms.scheduled.getValue(rule.id).atMillis)
+        coordinator.onAlarm(rule.id, rule.approvalFingerprint!!)
+    }
+
+    /** AM-1: due riunioni di fila tengono aperto l'intervallo fino alla fine della seconda. */
+    @Test
+    fun `back to back meetings keep the span open until the last one ends`() = runTest {
+        val span = meetingRule()
+        val next = meeting.copy(eventId = 8, beginMillis = meeting.endMillis, endMillis = meeting.endMillis + 60 * minute)
+        val harness = Harness(listOf(span), listOf(meeting, next)) { now }
+        harness.coordinator.reconcile()
+        harness.ring(span)
+        harness.ring(span)
+        assertEquals(listOf(CalendarPhase.START, CalendarPhase.START), harness.phases())
+        assertEquals(meeting.beginMillis, harness.openSince)
+        harness.ring(span)
+        assertEquals(next.endMillis, now)
+        assertEquals(CalendarPhase.END, harness.phases().last())
+        assertEquals(null, harness.openSince)
+        assertEquals(3, harness.delivered.size)
+    }
+
+    /** AM-5: un ricalcolo che arriva prima della sveglia non perde il momento già arrivato. */
+    @Test
+    fun `a replan after the start or the end still fires them`() = runTest {
+        val span = meetingRule()
+        val harness = Harness(listOf(span), listOf(meeting)) { now }
+        harness.coordinator.reconcile()
+        now = meeting.beginMillis + 5 * minute
+        harness.coordinator.reconcile()
+        assertEquals(Scheduled(now, exact = true), harness.alarms.scheduled[span.id])
+        harness.ring(span)
+        assertEquals(listOf(CalendarPhase.START), harness.phases())
+        assertEquals(Scheduled(meeting.endMillis, exact = true), harness.alarms.scheduled[span.id])
+
+        // Telefono spento per ore: la fine si consegna lo stesso.
+        now = meeting.endMillis + 5 * 60 * minute
+        harness.coordinator.reconcile()
+        assertEquals(Scheduled(now, exact = true), harness.alarms.scheduled[span.id])
+        harness.ring(span)
+        assertEquals(listOf(CalendarPhase.START, CalendarPhase.END), harness.phases())
+        assertEquals(false, harness.alarms.scheduled.getValue(span.id).exact)
+    }
+
+    @Test
+    fun `a meeting deleted while it is on ends the span at once`() = runTest {
+        val span = meetingRule()
+        val harness = Harness(listOf(span), listOf(meeting)) { now }
+        harness.coordinator.reconcile()
+        harness.ring(span)
+        now += 10 * minute
+        harness.instances = emptyList()
+        harness.coordinator.reconcile()
+        harness.ring(span)
+        assertEquals(listOf(CalendarPhase.START, CalendarPhase.END), harness.phases())
+
+        // Calendario illeggibile: non si conclude che la riunione sia finita.
+        val unreadable = Harness(listOf(span), listOf(meeting)) { now }
+        unreadable.openSince = now
+        unreadable.instances = null
+        unreadable.coordinator.onAlarm(span.id, span.approvalFingerprint!!)
+        assertEquals(emptyList(), unreadable.delivered)
+    }
+
+    @Test
+    fun `arming a rule during a meeting does not fire its start`() = runTest {
+        val start = rule("start", Trigger.CalendarEvent(CalendarPhase.START))
+        val harness = Harness(listOf(start), listOf(meeting)) { now }
+        now = meeting.beginMillis + 5 * minute
+        harness.coordinator.reconcile()
+        assertEquals(false, harness.alarms.scheduled.getValue(start.id).exact)
+        harness.ring(start)
+        assertEquals(emptyList(), harness.delivered)
+    }
+
+    @Test
+    fun `a fire that cannot be recorded is not retried in a loop`() = runTest {
+        val start = rule("start", Trigger.CalendarEvent(CalendarPhase.START))
+        val harness = Harness(listOf(start), listOf(meeting)) { now }
+        harness.coordinator.reconcile()
+        harness.fired.broken = true
+        harness.ring(start)
+        assertEquals(emptyList(), harness.delivered)
+        assertTrue(harness.alarms.scheduled.getValue(start.id).atMillis > now)
     }
 
     @Test
@@ -198,11 +303,16 @@ class CalendarTriggerCoordinatorTest {
     private class MemoryFiredStore : CalendarFiredStore {
         private val fired = linkedMapOf<AutomationId, MutableSet<String>>()
         private var scheduled = emptySet<AutomationId>()
+        var broken = false
 
         override fun fired(automationId: AutomationId): Set<String> = fired[automationId].orEmpty().toSet()
 
         override fun markFired(automationId: AutomationId, key: String, fireAtMillis: Long, nowMillis: Long): Boolean =
-            fired.getOrPut(automationId) { linkedSetOf() }.add(key)
+            !broken && fired.getOrPut(automationId) { linkedSetOf() }.add(key)
+
+        private val tracked = hashMapOf<Pair<AutomationId, ApprovalFingerprint>, Long>()
+        override fun trackedSince(automationId: AutomationId, fingerprint: ApprovalFingerprint, armedAtMillis: Long): Long =
+            tracked.getOrPut(automationId to fingerprint) { armedAtMillis }
 
         override fun scheduled(): Set<AutomationId> = scheduled
 

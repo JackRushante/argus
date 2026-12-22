@@ -7,6 +7,7 @@ import dev.argus.device.UsageActivityEvent
 import dev.argus.device.UsageEventsSource
 import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.AutomationId
+import dev.argus.engine.runtime.SpanPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,7 +26,12 @@ data class AppUsageWatch(
     val fingerprint: ApprovalFingerprint,
     val pkg: String,
     val minutes: Int,
+    /** La soglia è la fine della regola-intervallo, non il suo inizio. */
+    val ends: Boolean = false,
 )
+
+/** Una soglia raggiunta: l'evento da consegnare, per le regole che la usano come [phase]. */
+data class AppUsageReached(val pkg: String, val minutes: Int, val atMillis: Long, val phase: SpanPhase)
 
 /**
  * Il giorno locale (`2026-11-16`) in cui ogni regola è scattata l'ultima volta. Legato all'impronta: una
@@ -96,6 +102,10 @@ object ForegroundTime {
  * Il giorno si segna PRIMA della consegna (mai due scatti nello stesso giorno, anche dopo un riavvio) e
  * l'id dell'evento contiene l'inizio del giorno: il motore deduplica un'eventuale seconda consegna.
  * Una regola armata quando la soglia è già superata scatta al primo controllo.
+ *
+ * Una soglia usata come FINE ([AppUsageWatch.ends]) conta solo a intervallo aperto, quante volte serve (0.8.2): se
+ * l'intervallo si apre quando la soglia di oggi è già superata finisce al primo controllo. Prima il giorno si segnava
+ * anche a intervallo chiuso, e quello aperto dopo non finiva più fino a domani.
  */
 class AppUsageMonitor(
     private val scope: CoroutineScope,
@@ -104,7 +114,9 @@ class AppUsageMonitor(
     private val zone: () -> ZoneId,
     private val watches: () -> List<AppUsageWatch>,
     private val store: AppUsageFiredStore,
-    private val emit: suspend (pkg: String, previousMinutes: Int, currentMinutes: Int, atMillis: Long) -> Unit,
+    private val emit: suspend (AppUsageReached) -> Unit,
+    /** Da quando è in corso l'intervallo della regola, null se non lo è. */
+    private val openSince: suspend (AutomationId) -> Long? = { null },
     private val intervalMillis: Long = DEFAULT_INTERVAL_MILLIS,
 ) {
     private val lock = Any()
@@ -170,30 +182,35 @@ class AppUsageMonitor(
     suspend fun checkOnce() {
         val due = checkLock.withLock { collectDue() }
         // La consegna esegue il programma della regola: fuori dal lock.
-        due.forEach { (pkg, minutes, dayStart) -> emit(pkg, minutes - 1, minutes, dayStart) }
+        due.forEach { emit(it) }
     }
 
-    private fun collectDue(): List<Triple<String, Int, Long>> {
+    private suspend fun collectDue(): List<AppUsageReached> {
         val now = nowMillis()
         val zoneId = zone()
         val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
         val dayStart = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val armed = watches()
         store.retainOnly(armed.mapTo(hashSetOf()) { it.id })
-        val pending = armed.filter { store.firedDay(it.id, it.fingerprint) != today.toString() }
-        if (pending.isEmpty()) return emptyList()
-        val packages = pending.mapTo(hashSetOf()) { it.pkg }
+        val pending = armed.filter { !it.ends && store.firedDay(it.id, it.fingerprint) != today.toString() }
+        val open = armed.filter { it.ends }.mapNotNull { watch -> openSince(watch.id)?.let { watch to it } }
+        if (pending.isEmpty() && open.isEmpty()) return emptyList()
+        val packages = (pending + open.map { it.first }).mapTo(hashSetOf()) { it.pkg }
         // Un po' prima di mezzanotte: un'app già aperta allo scoccare del giorno conta da mezzanotte.
         val events = source.read((dayStart - LOOKBACK_MILLIS).coerceAtLeast(0L), now) ?: return emptyList()
         val usedMinutes = ForegroundTime.millisToday(events, packages, dayStart, now)
             .mapValues { (_, millis) -> (millis / MINUTE_MILLIS).toInt() }
-        val due = mutableListOf<Triple<String, Int, Long>>()
+        val due = mutableListOf<AppUsageReached>()
+        // Prima le fini. L'id è legato all'inizio dell'intervallo: ognuno finisce una volta sola.
+        open.filter { (watch, _) -> (usedMinutes[watch.pkg] ?: 0) >= watch.minutes }
+            .groupBy({ it.first.pkg to it.first.minutes }, { it.second })
+            .forEach { (key, since) -> due += AppUsageReached(key.first, key.second, since.max(), SpanPhase.EXIT) }
         pending.groupBy { it.pkg to it.minutes }.forEach { (key, rules) ->
             val (pkg, minutes) = key
             if ((usedMinutes[pkg] ?: 0) < minutes) return@forEach
             // Segnato PRIMA della consegna: un riavvio a metà non fa riscattare la regola oggi.
             rules.forEach { store.markFired(it.id, it.fingerprint, today.toString()) }
-            due += Triple(pkg, minutes, dayStart)
+            due += AppUsageReached(pkg, minutes, dayStart, SpanPhase.START)
         }
         return due
     }

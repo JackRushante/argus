@@ -30,7 +30,7 @@ class LocalServerPresetsTest {
             LocalServerPresets.all.associate { it.id to it.baseUrl },
         )
         assertEquals(listOf("Ollama", "LM Studio", "llama.cpp"), LocalServerPresets.all.map { it.displayName })
-        assertEquals(16_000, LocalServerPresets.MIN_CONTEXT_TOKENS)
+        assertEquals(24_000, LocalServerPresets.MIN_CONTEXT_TOKENS)
     }
 
     @Test

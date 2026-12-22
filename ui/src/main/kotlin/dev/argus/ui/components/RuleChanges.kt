@@ -38,6 +38,8 @@ import dev.argus.ui.theme.ArgusTheme
 /** Intestazione di sezione di una riga: l'attesa dopo uno scatto appartiene al «quando». */
 internal fun changeSectionLabel(section: RuleSection): Int = when (section) {
     RuleSection.TRIGGER, RuleSection.COOLDOWN -> R.string.rule_section_when
+    RuleSection.CONFIRM -> R.string.rule_section_confirm
+    RuleSection.EXIT -> R.string.rule_section_end
     RuleSection.CONDITIONS -> R.string.rule_section_only_if
     RuleSection.VARIABLES -> R.string.rule_section_variables
     RuleSection.ACTIONS -> R.string.rule_section_then
@@ -116,7 +118,8 @@ private fun ChangeLine(label: String?, line: RenderLine, current: Boolean, struc
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         }
         Text(
-            line.text,
+            // S8: anche nel confronto i caratteri nascosti si vedono.
+            rememberRevealed(line.text),
             color = color,
             style = MaterialTheme.typography.bodyMedium.copy(
                 textDecoration = if (struck) TextDecoration.LineThrough else TextDecoration.None,

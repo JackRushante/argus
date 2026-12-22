@@ -1,5 +1,9 @@
 package dev.argus.automation.vm
 
+import dev.argus.engine.model.allTriggers
+import dev.argus.engine.model.rewriteParts
+import dev.argus.engine.model.ClipboardExtract
+import android.os.Build
 import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
@@ -51,6 +55,8 @@ import dev.argus.data.entities.ScheduledTimeAlarmEntity
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.ActionTier
 import dev.argus.engine.model.AppPackages
+import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.flattened
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationDraft
 import dev.argus.engine.model.AutomationId
@@ -98,16 +104,16 @@ import dev.argus.ui.presentation.RuleRenderDiff
 import dev.argus.ui.presentation.RuleRenderMapper
 import dev.argus.ui.presentation.RenderLanguage
 import dev.argus.ui.presentation.ValidationMessages
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -181,6 +187,12 @@ private data class DetailTarget(
     val automationId: String? = (automation?.id ?: draft?.automationId)?.value
 }
 
+/**
+ * Le regex «da 4 a 8 cifre» dei vecchi modelli e prompt per i codici. La graffa finale ha la sua `\`: Android rifiuta
+ * una graffa sciolta, la JVM dei test la accetta (`AndroidRegexSyntaxTest`).
+ */
+private val DIGIT_CODE_REGEX = Regex("""(\[0-9]|\\d)\{[4-8](,[4-8]?)?\}""")
+
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
 class AutomationDetailViewModel @Inject constructor(
@@ -229,8 +241,9 @@ class AutomationDetailViewModel @Inject constructor(
     }
     private val mutableState = MutableStateFlow(DetailViewState())
     val state: StateFlow<DetailViewState> = mutableState.asStateFlow()
-    private val mutableEvents = MutableSharedFlow<DetailEvent>(extraBufferCapacity = 4)
-    val events = mutableEvents.asSharedFlow()
+    /** Un canale, non un flusso condiviso: la chiusura aspetta la schermata anche durante una rotazione. */
+    private val mutableEvents = Channel<DetailEvent>(Channel.BUFFERED)
+    val events = mutableEvents.receiveAsFlow()
 
     /**
      * Lingua al momento (messaggi ed errori prodotti dalle azioni). Lo stato dello schermo non la
@@ -576,7 +589,7 @@ class AutomationDetailViewModel @Inject constructor(
 
     /** Emette l'unico Close dell'azione; true = la schermata si sta chiudendo. */
     private suspend fun closeWith(message: String): Boolean {
-        mutableEvents.emit(DetailEvent.Close(message))
+        mutableEvents.send(DetailEvent.Close(message))
         return true
     }
 
@@ -719,7 +732,7 @@ class AutomationDetailViewModel @Inject constructor(
     fun onRunNow() {
         val automation = displayedAutomation
         if (automation == null || !ManualRuleCatalog.isRunnableManual(automation)) {
-            mutableEvents.tryEmit(DetailEvent.Message(runNowUnavailable(language)))
+            mutableEvents.trySend(DetailEvent.Message(runNowUnavailable(language)))
             return
         }
         // F8: una regola manuale armata parte dalla strada normale del motore (impronta, capacità,
@@ -792,7 +805,7 @@ class AutomationDetailViewModel @Inject constructor(
         val automation = displayedAutomation ?: return
         if (!ManualRuleCatalog.isRunnableManual(automation)) return
         manual.useInTile(automation.id.value)
-        mutableEvents.tryEmit(
+        mutableEvents.trySend(
             DetailEvent.Message(
                 language.pick(
                     "The quick-settings tile now runs \u201c${automation.name}\u201d.",
@@ -807,7 +820,7 @@ class AutomationDetailViewModel @Inject constructor(
         val draft = displayedDraft
         val name = draft?.draft?.name ?: automation?.name ?: return
         val recreating = draft == null && automation?.status == AutomationStatus.NEEDS_REVIEW
-        mutableEvents.tryEmit(
+        mutableEvents.trySend(
             DetailEvent.OpenChat(
                 prompt = if (recreating) {
                     language.pick("Recreate as a new rule “$name”: ", "Ricrea come nuova regola «$name»: ")
@@ -860,7 +873,9 @@ class AutomationDetailViewModel @Inject constructor(
             )
         } else {
             reviewWarnings(review, language)
-        }
+        } + listOfNotNull(
+            smsCodeDelayWarning(snapshot.draft.allTriggers, Build.VERSION.SDK_INT, language),
+        )
         val canArm = review?.canArm == true && warnings.none { it.severity == Severity.ERROR }
         val recent = recentRuns(snapshot.automationId.value, records, actionsByExecution, language)
         return DetailViewState(
@@ -875,6 +890,7 @@ class AutomationDetailViewModel @Inject constructor(
                 armBlockedReason = warnings.firstOrNull { it.severity == Severity.ERROR }?.text,
                 estimatedLlmCallsPerDay = generativeEstimate(
                     snapshot.draft.actions,
+                    snapshot.draft.exit?.actions,
                     program = AutomationSchema.versionFor(snapshot.draft) == AUTOMATION_SCHEMA_VERSION_P4,
                     language,
                 ),
@@ -896,7 +912,7 @@ class AutomationDetailViewModel @Inject constructor(
                 usesShizuku = requiresShizuku(
                     CapabilityRequirements.derive(snapshot.draft),
                 ),
-                appInfo = appInfoFor(snapshot.draft.trigger, snapshot.draft.actions),
+                appInfo = appInfoFor(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit),
                 canChangeApp = snapshot.integrityError == null,
                 // S8: una bozza importata da file lo dice in approvazione.
                 imported = snapshot.createdBy == CreatedBy.IMPORT,
@@ -928,6 +944,7 @@ class AutomationDetailViewModel @Inject constructor(
             null
         }
         val warnings = buildList {
+            smsCodeDelayWarning(automation.allTriggers, Build.VERSION.SDK_INT, language)?.let(::add)
             rule.privacyNote?.let {
                 add(UiWarning(Severity.WARNING, "privacy_generative", it))
             }
@@ -953,6 +970,7 @@ class AutomationDetailViewModel @Inject constructor(
                 armBlockedReason = warnings.firstOrNull { it.severity == Severity.ERROR }?.text,
                 estimatedLlmCallsPerDay = generativeEstimate(
                     automation.actions,
+                    automation.exit?.actions,
                     program = AutomationSchema.requiresP4(automation),
                     language,
                 ),
@@ -969,7 +987,8 @@ class AutomationDetailViewModel @Inject constructor(
                     automation.status == AutomationStatus.ARMED || automation.status == AutomationStatus.DISABLED
                 },
                 usesShizuku = requiresShizuku(automation.requiredCapabilities),
-                appInfo = appInfoFor(automation.trigger, automation.actions),
+                otpUpgrade = otpUpgradeOf(automation) != null,
+                appInfo = appInfoFor(automation.trigger, automation.actions, automation.exit),
                 // Una regola armata non si modifica mai in place: «Cambia app» ne fa una bozza di modifica.
                 canChangeApp = automation.status == AutomationStatus.ARMED ||
                     automation.status == AutomationStatus.DISABLED,
@@ -1015,8 +1034,9 @@ class AutomationDetailViewModel @Inject constructor(
     private suspend fun appInfoFor(
         trigger: dev.argus.engine.model.Trigger,
         actions: List<Action>,
+        exit: ExitSpec?,
     ): Map<String, AppInfoUi> {
-        val packages = AppPackages.refs(trigger, actions).map { it.pkg }.distinct()
+        val packages = AppPackages.refs(trigger, actions, exit).map { it.pkg }.distinct()
         if (packages.isEmpty()) return emptyMap()
         return try {
             val names = appCatalog.launchableApps().associate { it.packageName to it.label }
@@ -1087,7 +1107,7 @@ class AutomationDetailViewModel @Inject constructor(
         if (!DirectBootPolicy.qualifies(automation)) return
         val others = beforeUnlock.optIns.value.keys - automation.id
         if (others.size >= DirectBootCopy.MAX_RULES) {
-            mutableEvents.tryEmit(
+            mutableEvents.trySend(
                 DetailEvent.Message(
                     language.pick(
                         "At most ${DirectBootCopy.MAX_RULES} rules can be active before unlock.",
@@ -1126,7 +1146,7 @@ class AutomationDetailViewModel @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            labelAddMessage(result, language)?.let { mutableEvents.emit(DetailEvent.Message(it)) }
+            labelAddMessage(result, language)?.let { mutableEvents.send(DetailEvent.Message(it)) }
         }
     }
 
@@ -1142,7 +1162,7 @@ class AutomationDetailViewModel @Inject constructor(
                 false
             }
             if (!removed) {
-                mutableEvents.emit(
+                mutableEvents.send(
                     DetailEvent.Message(
                         language.pick("Unable to remove the label.", "Impossibile togliere l'etichetta."),
                     ),
@@ -1196,7 +1216,18 @@ class AutomationDetailViewModel @Inject constructor(
     /** «Salva file»: scrive il testo scelto nel documento indicato dall'utente. [destination] null = annullato. */
     fun onSaveShareFile(destination: Uri?, stripPersonalData: Boolean) {
         if (destination == null) return
-        val text = shareText(stripPersonalData) ?: return
+        // Foglio chiuso = il processo è stato riavviato durante la scelta del file: il documento è rimasto vuoto.
+        val text = shareText(stripPersonalData) ?: run {
+            mutableEvents.trySend(
+                DetailEvent.Message(
+                    language.pick(
+                        "Nothing was written to the file: share the rule again.",
+                        "Nel file non è stato scritto nulla: condividi di nuovo la regola.",
+                    ),
+                ),
+            )
+            return
+        }
         val service = sharing ?: return
         viewModelScope.launch {
             val saved = service.save(destination, text)
@@ -1267,14 +1298,15 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun changeDraftApp(snapshot: PendingDraft, slot: Int, packageName: String): Boolean {
-        val replaced = AppPackages.replace(snapshot.draft.trigger, snapshot.draft.actions, slot, packageName)
+        val replaced = AppPackages.replace(snapshot.draft.trigger, snapshot.draft.actions, slot, packageName, snapshot.draft.exit)
             ?: return stayWith(cannotChangeAppText(language))
-        if (replaced.trigger == snapshot.draft.trigger && replaced.actions == snapshot.draft.actions) {
+        if (replaced == AppPackages.Replaced(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit)) {
             return stayWith(sameAppText(language))
         }
         val revised = snapshot.draft.copy(
             trigger = replaced.trigger,
             actions = replaced.actions,
+            exit = replaced.exit,
             // La prosa del modello descriveva l'app di prima: non resta accanto a una regola che ne usa un'altra.
             rationale = "",
         )
@@ -1299,13 +1331,24 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun changeArmedApp(automation: Automation, slot: Int, packageName: String): Boolean {
-        val fingerprint = automation.approvalFingerprint ?: return stayWith(cannotChangeAppText(language))
-        val replaced = AppPackages.replace(automation.trigger, automation.actions, slot, packageName)
+        val replaced = AppPackages.replace(automation.trigger, automation.actions, slot, packageName, automation.exit)
             ?: return stayWith(cannotChangeAppText(language))
-        if (replaced.trigger == automation.trigger && replaced.actions == automation.actions) {
+        if (replaced == AppPackages.Replaced(automation.trigger, automation.actions, automation.exit)) {
             return stayWith(sameAppText(language))
         }
-        val editDraft = automation.toDraft().copy(trigger = replaced.trigger, actions = replaced.actions)
+        val editDraft = automation.toDraft()
+            .copy(trigger = replaced.trigger, actions = replaced.actions, exit = replaced.exit)
+        return createEditDraft(automation, editDraft, appChangedArmedText(language), cannotChangeAppText(language))
+    }
+
+    /** Una modifica di una regola salvata diventa una bozza da approvare: la regola non si tocca. */
+    private suspend fun createEditDraft(
+        automation: Automation,
+        editDraft: AutomationDraft,
+        created: String,
+        failed: String,
+    ): Boolean {
+        val fingerprint = automation.approvalFingerprint ?: return stayWith(failed)
         val newId = DraftId(UUID.randomUUID().toString())
         return when (
             val result = drafts.create(
@@ -1321,23 +1364,63 @@ class AutomationDetailViewModel @Inject constructor(
             )
         ) {
             is DraftWriteResult.Saved -> {
-                mutableEvents.emit(DetailEvent.Message(appChangedArmedText(language)))
-                mutableEvents.emit(DetailEvent.OpenDetail(result.snapshot.id.value))
+                mutableEvents.send(DetailEvent.Message(created))
+                mutableEvents.send(DetailEvent.OpenDetail(result.snapshot.id.value))
                 false
             }
             is DraftWriteResult.Conflict -> {
                 // Esiste già una modifica in attesa su questa regola: la si apre, non se ne crea una seconda.
                 val existing = drafts.observeAll().first().firstOrNull { it.automationId == automation.id }
                 if (existing != null) {
-                    mutableEvents.emit(DetailEvent.Message(editAlreadyPendingText(language)))
-                    mutableEvents.emit(DetailEvent.OpenDetail(existing.id.value))
+                    mutableEvents.send(DetailEvent.Message(editAlreadyPendingText(language)))
+                    mutableEvents.send(DetailEvent.OpenDetail(existing.id.value))
                     false
                 } else {
-                    stayWith(cannotChangeAppText(language))
+                    stayWith(failed)
                 }
             }
-            is DraftWriteResult.Rejected -> stayWith(cannotChangeAppText(language))
+            is DraftWriteResult.Rejected -> stayWith(failed)
         }
+    }
+
+    /** 0.8.2: propone l'estrattore OTP al posto della vecchia regex, sempre come bozza da approvare. */
+    fun onUseOtpCopy() {
+        val automation = displayedAutomation?.takeIf { displayedDraft == null } ?: return
+        val upgraded = otpUpgradeOf(automation) ?: return
+        val failure = { language.pick("Unable to prepare the change.", "Impossibile preparare la modifica.") }
+        runExclusive {
+            try {
+                createEditDraft(
+                    automation,
+                    upgraded,
+                    language.pick(
+                        "Edit draft created. The armed rule is unchanged until you approve the new version.",
+                        "Bozza di modifica creata. La regola armata resta com'è finché non approvi la nuova versione.",
+                    ),
+                    failure(),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                stayWith(failure())
+            }
+        }
+    }
+
+    /** La regola con le vecchie regex «4-8 cifre» sostituite dall'estrattore; null se non ce ne sono. */
+    private fun otpUpgradeOf(automation: Automation): AutomationDraft? {
+        if (automation.status != AutomationStatus.ARMED && automation.status != AutomationStatus.DISABLED) return null
+        val current = automation.toDraft()
+        val upgraded = current.rewriteParts(
+            onAction = { action ->
+                if (action is Action.CopyToClipboard && action.extractionRegex?.let(DIGIT_CODE_REGEX::containsMatchIn) == true) {
+                    Action.CopyToClipboard(extract = ClipboardExtract.OTP)
+                } else {
+                    action
+                }
+            },
+        )
+        return upgraded.takeIf { it != current }
     }
 
     private fun cannotChangeAppText(l: RenderLanguage) =
@@ -1396,15 +1479,24 @@ class AutomationDetailViewModel @Inject constructor(
      */
     private fun generativeEstimate(
         actions: List<Action>,
+        endActions: List<Action>?,
         program: Boolean,
         language: RenderLanguage,
     ): String? {
-        val worst = worstCaseAiCalls(actions)
-        if (worst <= 0L) return null
-        val calls = if (program) {
-            worst.coerceAtMost(ProgramInterpreter.MAX_GENERATIVE_CALLS_PER_EXECUTION.toLong())
-        } else {
-            worst
+        // Inizio e fine sono due esecuzioni, ognuna col suo tetto.
+        fun perExecution(list: List<Action>): Long {
+            val worst = worstCaseAiCalls(list)
+            if (!program) return worst
+            val attempts = if (hasConstrainedCall(list)) AiCallBounds.ATTEMPTS else 1
+            return worst.coerceAtMost(ProgramInterpreter.MAX_GENERATIVE_CALLS_PER_EXECUTION.toLong() * attempts)
+        }
+        val calls = perExecution(actions) + perExecution(endActions.orEmpty())
+        if (calls <= 0L) return null
+        if (endActions != null) {
+            return language.pick(
+                "At most $calls AI calls each time it starts and ends; minimum cooldown 60 s between two runs",
+                "Al massimo $calls chiamate AI ogni volta che comincia e finisce; cooldown minimo 60 s tra due esecuzioni",
+            )
         }
         return if (calls == 1L) {
             language.pick(
@@ -1425,16 +1517,23 @@ class AutomationDetailViewModel @Inject constructor(
             is Action.If -> maxOf(worstCaseAiCalls(action.then), worstCaseAiCalls(action.orElse))
             is Action.While -> worstCaseAiCalls(action.body) *
                 (action.maxIterations?.toLong() ?: AiCallBounds.WHILE_ITERATIONS)
+            // Una risposta vincolata fuori forma si richiede una seconda volta.
+            is Action.InvokeLlm -> if (action.output != null) AiCallBounds.ATTEMPTS.toLong() else 1L
             else -> if (action.tier == ActionTier.GENERATIVE) 1L else 0L
         }
         (total + calls).coerceAtMost(AiCallBounds.CEILING)
     }
+
+    private fun hasConstrainedCall(actions: List<Action>): Boolean =
+        actions.flattened().any { it is Action.InvokeLlm && it.output != null }
 
     private object AiCallBounds {
         /** Un conteggio da variabile vale fino al tetto del validatore (1000 giri). */
         const val WHILE_ITERATIONS = 1_000L
         /** Solo contro l'overflow: la nota mostra comunque il tetto del programma. */
         const val CEILING = 1_000_000L
+        /** Come `GenerativeActionLane`: una risposta vincolata fuori forma si richiede una seconda volta. */
+        const val ATTEMPTS = 2
     }
 
     private fun readerProbeLabel(
@@ -1458,7 +1557,7 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun message(text: String) {
-        mutableEvents.emit(DetailEvent.Message(text))
+        mutableEvents.send(DetailEvent.Message(text))
     }
 
     private fun DetailViewState.withActionInProgress(value: Boolean): DetailViewState =

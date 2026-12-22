@@ -341,3 +341,65 @@ def evaluate(rec: dict, output: str) -> Tuple[str, List[str], Dict[str, object]]
             problems.append(problem)
     details["checks"] = {str(i): outputs[i] for i in sorted(outputs)}
     return ("fail" if problems else "pass"), problems, details
+
+
+# ---------------------------------------------------------------------------------------------------
+# Scheda della regola (Dettaglio)
+
+
+OPEN_DETAIL = (
+    "su 0 am start -n dev.argus/.nav.HealthAlertOpenActivity -a dev.argus.action.OPEN_FROM_HEALTH_ALERT "
+    "--es dev.argus.extra.OPEN_RULE"
+)
+
+
+def build_detail_script(rec: dict, wait_s: int = 6) -> str:
+    """Carica la regola e ne apre la scheda, come il tocco su un avviso: nessun innesco, solo l'interfaccia."""
+    rule_json = json.dumps(rec["rule"], ensure_ascii=False, separators=(",", ":"))
+    return "\n".join([
+        PRELUDE,
+        f"LARG=$(printf %s {q(rule_json)} | enc)",
+        "echo '##LOAD##'; L=$(call reset_load \"$LARG\"); echo \"$L\"",
+        "ID=$(printf %s \"$L\" | b | base64 -d 2>/dev/null | sed -n 's#.*\"id\":\"\\([^\"]*\\)\".*#\\1#p')",
+        "if [ -n \"$ID\" ]; then",
+        "  su 0 logcat -b crash -c; P=$(pidof dev.argus)",
+        f"  {OPEN_DETAIL} \"$ID\" >/dev/null 2>&1",
+        "  n=0",
+        f"  while [ $n -lt {int(wait_s)} ]; do",
+        "    sleep 0.5; n=$((n+1)); rm -f /sdcard/e2e-ui.xml",
+        "    uiautomator dump /sdcard/e2e-ui.xml >/dev/null 2>&1",
+        "    grep -q 'package=\"dev.argus\"' /sdcard/e2e-ui.xml 2>/dev/null || continue",
+        f"    grep -qF {q(_xml(rec['rule']['name']))} /sdcard/e2e-ui.xml && break",
+        "  done",
+        "  echo '##CRASH##'; su 0 logcat -b crash -d | grep -A40 'Process: dev.argus' | head -60",
+        "  echo '##PID##'; [ \"$P\" = \"$(pidof dev.argus)\" ] && echo same || echo changed",
+        "  echo '##SHOWN##'; [ $n -lt %d ] && echo yes || echo no" % int(wait_s),
+        "fi",
+        "echo '##END##'",
+    ]) + "\n"
+
+
+def _xml(text: str) -> str:
+    """Il testo come lo scrive `uiautomator dump` in un attributo."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def evaluate_detail(output: str, expect_load: object = None) -> Tuple[str, List[str]]:
+    """('pass'|'fail'|'skip', problemi): 'skip' se la regola non si carica (le voci che provano un rifiuto).
+
+    Con `expect_load` "ok" una regola non caricata e' un errore: la sua scheda non e' stata aperta."""
+    sections = parse_sections(output)
+    if "END" not in sections:
+        return "fail", ["lo script sul telefono non e' arrivato in fondo (timeout o errore di shell)"]
+    if "SHOWN" not in sections:
+        return ("fail", ["la regola non si e' caricata: scheda non aperta"]) if expect_load == "ok" else ("skip", [])
+    problems: List[str] = []
+    crash = sections.get("CRASH", "").strip()
+    if crash:
+        cause = [line for line in crash.splitlines() if "Caused by" in line or "Exception" in line]
+        problems.append("Argus si e' chiuso: " + (cause[-1] if cause else crash.splitlines()[0]).strip()[-200:])
+    elif sections.get("PID", "").strip() != "same":
+        problems.append("il processo di Argus e' ripartito")
+    if not problems and sections["SHOWN"].strip() != "yes":
+        problems.append("la scheda non mostra il nome della regola")
+    return ("fail" if problems else "pass"), problems

@@ -215,8 +215,8 @@ class AutomationListViewModel @Inject constructor(
             .mapTo(hashSetOf()) { it.automationId }
         // 0.7.2: nomi delle app per la ricerca, letti solo se una regola nomina un package.
         val appLabels = reads.appLabels(
-            needed = automations.any { AppPackages.packagesToCheck(it.trigger, it.actions).isNotEmpty() } ||
-                pending.any { AppPackages.packagesToCheck(it.draft.trigger, it.draft.actions).isNotEmpty() },
+            needed = automations.any { AppPackages.packagesToCheck(it.trigger, it.actions, it.exit).isNotEmpty() } ||
+                pending.any { AppPackages.packagesToCheck(it.draft.trigger, it.draft.actions, it.draft.exit).isNotEmpty() },
         )
         val automationRows = automations
             .filterNot { it.id in replacedByDraftRow }

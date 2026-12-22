@@ -34,6 +34,15 @@ class PrefsCallStateStoreSimTest {
     }
 
     @Test
+    fun `the call held while another one rings survives a new store instance`() {
+        val snapshot = CallStateSnapshot("RINGING", null, 12_345L, heldNumber = "+3932077480", heldSim = 1)
+        store.record(snapshot)
+        assertEquals(snapshot, PrefsCallStateStore(context).last())
+        store.record(CallStateSnapshot("IDLE", null, 13_000L))
+        assertNull(PrefsCallStateStore(context).last()?.heldNumber)
+    }
+
+    @Test
     fun `a snapshot without slot reads back as unknown`() {
         store.record(CallStateSnapshot("RINGING", null, 1L))
         assertNull(PrefsCallStateStore(context).last()?.sim)

@@ -155,6 +155,38 @@ class RulesBackupStateTest {
         assertEquals(ChangeAuthor.Rule(AutomationId("r1")), restored.getValue("ultimo").writer)
     }
 
+    @Test
+    fun `a backup never restores trusted text nor overwrites a value you already have`() = runTest {
+        seed()
+        values.apply(
+            Action.SetStored("comando", StoredOp.SET, "dal file"),
+            IntegrityLabel.CLEAN,
+            ConfidentialityLabel.PUBLIC,
+            ChangeAuthor.Rule(AutomationId("r1")),
+            9L,
+        )
+        val built = assertIs<BuiltBackup.Ready>(service().buildFullBackup())
+        val salt = ByteArray(16) { 3 }
+        val key = BackupKeyDerivation.derive("passphrase".toCharArray(), salt, iterations = 1_000)
+        documents.files[encryptedFile] = EncryptedBackupFormat.seal(built.bytes, key, salt, ByteArray(12) { 1 })
+
+        wipeState()
+        values.delete("comando")
+        values.editByUser("caffe_oggi", "9")
+        values.apply(
+            Action.SetStored("caffe_oggi", StoredOp.SET, "9", StateValueType.NUMBER),
+            IntegrityLabel.CLEAN,
+            ConfidentialityLabel.PUBLIC,
+            ChangeAuthor.User,
+            10L,
+        )
+        assertIs<ImportOutcome.Done>(service().importEncrypted(encryptedFile, "passphrase".toCharArray()))
+
+        val restored = values.all().associateBy { it.key }
+        assertEquals(IntegrityLabel.TAINTED, restored.getValue("comando").integrity)
+        assertEquals("9", restored.getValue("caffe_oggi").text)
+    }
+
     private suspend fun seedSecret() {
         values.apply(
             Action.SetStored("pin_cancello", StoredOp.SET, "4321"),

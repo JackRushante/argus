@@ -100,9 +100,18 @@ class FaceDownDetector(
         return primed && evaluate(atMillis)
     }
 
-    fun reset() {
+    /**
+     * I sensori si fermano (schermo spento): i campioni ripartono da capo, ma un faccia in giù già scattato resta
+     * tale, altrimenti riscatterebbe alla riaccensione senza che nessuno abbia mosso il telefono (0.8.2).
+     */
+    fun pause() {
         primed = false
         downSince = null
+        proximityNear = null
+    }
+
+    fun reset() {
+        pause()
         fired = false
     }
 

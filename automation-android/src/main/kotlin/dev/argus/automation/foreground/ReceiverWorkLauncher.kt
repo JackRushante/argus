@@ -74,7 +74,15 @@ class ReceiverWorkLauncher(
         // Prima di tutto, finché il broadcast tiene ancora sveglio il telefono (B7): un servizio
         // in primo piano NON impedisce il deep sleep, e fra `finish()` e il wakelock del dispatch
         // ci sono letture Room e, per il geofence, fino a 15 s di attesa di una posizione.
-        wakeLock.acquire()
+        wakeLock.holding { hold(source, releaseReceiver, automationId, block) }
+    }
+
+    private suspend fun hold(
+        source: String,
+        releaseReceiver: () -> Unit,
+        automationId: AutomationId?,
+        block: suspend () -> Unit,
+    ) {
         val demand = SentinelDemand.Execution(sentinel.nextExecutionToken())
         val receiverReleased = AtomicBoolean(false)
         var leased = false
@@ -110,11 +118,7 @@ class ReceiverWorkLauncher(
             Log.e(RECEIVER_WORK_TAG, "launcher receiver $source fallito: ${error::class.java.simpleName}")
         } finally {
             releaseReceiverOnce()
-            try {
-                if (leased) sentinel.releaseExecution(demand)
-            } finally {
-                wakeLock.release()
-            }
+            if (leased) sentinel.releaseExecution(demand)
         }
     }
 

@@ -51,6 +51,14 @@ class AndroidBaseActionExecutorTest {
         val settingsScreens = mutableListOf<SettingsCall>()
         val vibrations = mutableListOf<Int>()
 
+        /** Ciò che il telefono risponde rileggendo: null = non leggibile. */
+        var volumeReadback: Int? = null
+        var ringerReadback: RingerMode? = null
+        var streamMin = 0
+
+        override fun currentStreamVolume(stream: VolumeStream): Int? = volumeReadback
+        override fun minStreamVolume(stream: VolumeStream): Int = streamMin
+        override fun currentRingerMode(): RingerMode? = ringerReadback
         override fun isDndPolicyGranted(): Boolean = dndGranted
         override fun setInterruptionFilter(mode: DndMode) {
             if (throwOn == "dnd") error("boom")
@@ -122,6 +130,22 @@ class AndroidBaseActionExecutorTest {
             vibrations += durationMs
             return true
         }
+    }
+
+    @Test
+    fun `a volume or ringer change the phone ignores is a failure`() = runTest {
+        val surface = FakeSurface(dndGranted = true)
+        val executor = AndroidBaseActionExecutor(surface)
+        surface.volumeReadback = 0
+        surface.ringerReadback = RingerMode.NORMAL
+
+        assertEquals(ActionResult.Failure("volume_change_not_applied"), executor.setVolume(VolumeStream.MEDIA, 100))
+        assertEquals(ActionResult.Failure("ringer_change_not_applied"), executor.setRinger(RingerMode.VIBRATE))
+        assertEquals(ActionResult.Success, executor.setRinger(RingerMode.NORMAL))
+        // Il minimo dello stream (la sveglia non scende a zero) non è un rifiuto.
+        surface.streamMin = 1
+        surface.volumeReadback = 1
+        assertEquals(ActionResult.Success, executor.setVolume(VolumeStream.ALARM, 0))
     }
 
     @Test

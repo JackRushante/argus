@@ -1,6 +1,10 @@
 package dev.argus.automation.power
 
 import dev.argus.engine.runtime.ProgramInterpreter
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Primitiva del wakelock di sistema: `PowerManager.WakeLock` in produzione, un fake nei test.
@@ -69,13 +73,24 @@ class ExecutionWakeLock(
         true
     }
 
+    /**
+     * Esegue [block] con una quota. Un lavoro ha UNA quota sola (0.8.2): chi chiama [holding] da dentro usa quella
+     * di chi lo contiene. Prima il receiver e il dispatch ne prendevano una a testa e l'attesa lunga ne rilasciava
+     * una sola: il telefono restava sveglio per tutta l'attesa.
+     */
     suspend fun <T> holding(block: suspend () -> T): T {
+        if (currentCoroutineContext()[Held]?.lock === this) return block()
         acquire()
         try {
-            return block()
+            return withContext(Held(this)) { block() }
         } finally {
             release()
         }
+    }
+
+    /** Nel contesto di un lavoro che ha già la sua quota di [lock]. */
+    private class Held(val lock: ExecutionWakeLock) : AbstractCoroutineContextElement(Held) {
+        companion object Key : CoroutineContext.Key<Held>
     }
 
     private fun renewIfDueLocked() {

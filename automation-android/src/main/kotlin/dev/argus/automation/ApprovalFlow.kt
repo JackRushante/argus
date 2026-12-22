@@ -454,7 +454,7 @@ class ApprovalFlow(
      * `app_not_installed` con il package in `detail`, uno per package. Se il controllo fallisce non si avvisa.
      */
     private suspend fun missingAppIssues(snapshot: PendingDraft): List<ValidationIssue> {
-        val packages = AppPackages.packagesToCheck(snapshot.draft.trigger, snapshot.draft.actions)
+        val packages = AppPackages.packagesToCheck(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit)
         if (packages.isEmpty()) return emptyList()
         val missing = try {
             installedPackages.missing(packages)
@@ -546,7 +546,7 @@ class ApprovalFlow(
      * controllo fallisce non si avvisa.
      */
     private suspend fun systemFreezeIssues(snapshot: PendingDraft): List<ValidationIssue> {
-        val frozen = AppPackages.slotsByAction(snapshot.draft.trigger, snapshot.draft.actions).entries
+        val frozen = AppPackages.slotsByAction(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit).entries
             .sortedBy { it.value }
             .mapNotNull { (action, _) -> (action as? Action.AppControl)?.takeIf { it.op == AppControlOp.FREEZE }?.pkg }
             .distinct()

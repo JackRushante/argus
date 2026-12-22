@@ -192,6 +192,29 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `cancelling keeps the edit and puts the text back`() = runTest(dispatcher) {
+        val brain = QueuedBrain()
+        val viewModel = chatViewModel(brain)
+        val base = AutomationDraft(
+            name = "DND sera",
+            trigger = Trigger.Time(cron = "0 23 * * *", tz = "Europe/Rome"),
+            actions = listOf(Action.SetDnd(DndMode.PRIORITY)),
+        )
+
+        viewModel.prefillEdit("cambia l'ora", baseDraft = base)
+        viewModel.onSend()
+        runCurrent()
+        brain.removeFirst()
+        viewModel.onCancelPending()
+
+        assertEquals("cambia l'ora", viewModel.state.value.input)
+        viewModel.onSend()
+        runCurrent()
+        assertTrue("DND sera" in brain.removeFirst().prompt, "la seconda richiesta è ancora una modifica")
+        viewModel.onCancelPending()
+    }
+
+    @Test
     fun `a cancelled request cannot clear or overwrite the next request`() = runTest(dispatcher) {
         val brain = QueuedBrain()
         val viewModel = chatViewModel(brain)
@@ -204,6 +227,8 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.sending)
 
         viewModel.onCancelPending()
+        // Il testo annullato torna nel campo: svuotarlo è uscire dalla modifica.
+        viewModel.onInputChange("")
         viewModel.onInputChange("seconda")
         viewModel.onSend()
         runCurrent()
@@ -626,7 +651,9 @@ class ChatViewModelTest {
         assertEquals(ChatError.Timeout, chatErrorForCode("bridge_timeout", null, it))
         assertEquals(ChatError.BridgeUnreachable, chatErrorForCode("bridge_network", null, it))
         assertEquals(ChatError.Auth, chatErrorForCode("bridge_auth", null, it))
-        assertEquals(ChatError.Budget, chatErrorForCode("bridge_budget", null, it))
+        // Il 402 è il credito del provider, non il limite di spesa impostato in Argus.
+            assertEquals(ChatError.ProviderCredit(), chatErrorForCode("bridge_budget", null, it))
+            assertEquals(ChatError.Moderation(), chatErrorForCode("bridge_http_403", null, it))
         assertEquals(ChatError.Budget, chatErrorForCode("budget_exceeded", null, it))
         assertEquals(ChatError.Budget, chatErrorForCode("budget_unpriced_model", null, it))
         assertEquals(ChatError.RateLimit, chatErrorForCode("bridge_rate_limit", null, it))
@@ -639,7 +666,7 @@ class ChatViewModelTest {
         assertEquals(ChatError.ServiceUnavailable(503), chatErrorForCode("bridge_http_503", null, it))
         // 401/402/403/429 arrivati come HTTP restano comunque le varianti dedicate.
         assertEquals(ChatError.Auth, chatErrorForCode("bridge_http_401", null, it))
-        assertEquals(ChatError.Budget, chatErrorForCode("bridge_http_402", null, it))
+        assertEquals(ChatError.ProviderCredit(), chatErrorForCode("bridge_http_402", null, it))
         assertEquals(ChatError.RateLimit, chatErrorForCode("bridge_http_429", null, it))
         // Il resto è una risposta senza regola valida: il dettaglio del parser, se c'è, altrimenti il codice.
         assertEquals(ChatError.MalformedReply("draft_missing"), chatErrorForCode("draft_missing", null, it))
@@ -720,7 +747,7 @@ class ChatViewModelTest {
         assertEquals(ChatError.ServerRejected(400, null), chatErrorForCode("bridge_http_400", null, language, "   "))
         // Auth, credito, limite e 5xx hanno la loro variante dedicata: il messaggio non le cambia.
         assertEquals(ChatError.Auth, chatErrorForCode("bridge_http_401", null, language, message))
-        assertEquals(ChatError.Budget, chatErrorForCode("bridge_http_402", null, language, message))
+        assertEquals(ChatError.ProviderCredit(message), chatErrorForCode("bridge_http_402", null, language, message))
         assertEquals(ChatError.RateLimit, chatErrorForCode("bridge_http_429", null, language, message))
         assertEquals(ChatError.ServiceUnavailable(503), chatErrorForCode("bridge_http_503", null, language, message))
         assertEquals(ChatError.MalformedReply("draft_missing"), chatErrorForCode("draft_missing", null, language, message))
@@ -901,6 +928,22 @@ class ChatViewModelTest {
         // Senza segreti la bozza resta la stessa istanza e il prompt non cambia.
         val plain = AutomationDraft("x", Trigger.Immediate, listOf(Action.SetDnd(DndMode.TOTAL)))
         assertTrue(EditSecretRedaction.redact(plain).draft === plain)
+    }
+
+    @Test
+    fun `header values in the end actions never reach the model and come back`() {
+        val rule = AutomationDraft(
+            "x",
+            Trigger.Immediate,
+            listOf(Action.SetDnd(DndMode.TOTAL)),
+            exit = dev.argus.engine.model.ExitSpec(Trigger.Immediate, actions = secretBase.actions),
+        )
+
+        val prompt = composeEditPrompt("cambia l'orario", rule)
+
+        assertFalse("sk-header-secret" in prompt, prompt)
+        val redacted = EditSecretRedaction.redact(rule)
+        assertEquals(rule, EditSecretRedaction.restore(redacted.draft, redacted.originals))
     }
 
     @Test

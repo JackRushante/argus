@@ -12,6 +12,7 @@ import dev.argus.engine.brain.Brain
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.ApprovalFingerprints
+import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.AutomationStatus
 import dev.argus.engine.model.GenerativeContract
@@ -33,6 +34,7 @@ import dev.argus.engine.runtime.FireContext
 import dev.argus.engine.runtime.FirePolicy
 import dev.argus.engine.runtime.FirePolicyDecision
 import dev.argus.engine.runtime.RuntimeDataBinding
+import dev.argus.engine.runtime.SpanPhase
 import dev.argus.engine.runtime.SubmittedActionCompletion
 import dev.argus.engine.runtime.SubmittedActionJournal
 import dev.argus.engine.runtime.TriggerEvent
@@ -157,7 +159,7 @@ class AndroidGenerativeLane(
         )
         val approvedTemplate = try {
             automations.get(context.automationId)
-                ?.let { ActionPath(context.actionPath).resolve(it.actions) }
+                ?.let { ActionPath(context.actionPath).resolve(it.actionsOf(context.phase)) }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -348,7 +350,7 @@ class AndroidGenerativeLane(
             current.approvalFingerprint != ApprovalFingerprints.of(current)
         ) return "approval_changed"
         val template = try {
-            ActionPath(queued.context.actionPath).resolve(current.actions)
+            ActionPath(queued.context.actionPath).resolve(current.actionsOf(queued.context.phase))
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -357,11 +359,11 @@ class AndroidGenerativeLane(
         if (template == null || template != request.approvedTemplate) return "action_changed"
         if (current.status != AutomationStatus.ARMED || !current.enabled) {
             if (
-                !isOneShot(current.trigger) ||
+                !isOneShot(current.triggerOf(queued.context.phase)) ||
                 !oneShotConsumptions.wasAutoConsumed(queued.context.eventId)
             ) return "rule_inactive"
         }
-        return when (val decision = firePolicy.evaluate(current, queued.context.event)) {
+        return when (val decision = firePolicy.evaluate(current, queued.context.event, queued.context.phase)) {
             FirePolicyDecision.Allow -> null
             is FirePolicyDecision.Block -> safeCode(decision.code, "policy_blocked")
         }
@@ -623,7 +625,7 @@ class AndroidGenerativeLane(
             current.approvalFingerprint != queued.context.approvalFingerprint ||
             current.approvalFingerprint != ApprovalFingerprints.of(current)
         ) return "approval_changed"
-        if (ActionPath(queued.context.actionPath).resolve(current.actions) != queued.action) {
+        if (ActionPath(queued.context.actionPath).resolve(current.actionsOf(queued.context.phase)) != queued.action) {
             return "action_changed"
         }
         // RACE one-shot (#60): un trigger one-shot (immediate, o time con `at`) si DISABILITA appena
@@ -633,21 +635,28 @@ class AndroidGenerativeLane(
         // ricorrenti disabilitate dall'utente (time con cron, ecc.) restano invece "rule_inactive".
         if (current.status != AutomationStatus.ARMED || !current.enabled) {
             if (
-                !isOneShot(current.trigger) ||
+                !isOneShot(current.triggerOf(queued.context.phase)) ||
                 !oneShotConsumptions.wasAutoConsumed(queued.context.eventId)
             ) return "rule_inactive"
         }
-        return when (val decision = firePolicy.evaluate(current, queued.context.event)) {
+        return when (val decision = firePolicy.evaluate(current, queued.context.event, queued.context.phase)) {
             FirePolicyDecision.Allow -> null
             is FirePolicyDecision.Block -> safeCode(decision.code, "policy_blocked")
         }
     }
 
+    /** La parte della regola che ha accodato l'azione: il percorso vale solo dentro quella. */
+    private fun Automation.actionsOf(phase: SpanPhase): List<Action> =
+        if (phase == SpanPhase.EXIT) exit?.actions.orEmpty() else actions
+
+    private fun Automation.triggerOf(phase: SpanPhase): Trigger? =
+        if (phase == SpanPhase.EXIT) exit?.trigger else trigger
+
     /** One-shot = fira una sola volta e si auto-consuma: `immediate` oppure `time` one-shot
      *  (`at` assoluto o `afterMs` relativo, mai un `time` ricorrente con `cron`). Solo questi
      *  tollerano lo stato disabilitato in ri-validazione, perché il dispatch li disabilita per
      *  costruzione. */
-    private fun isOneShot(trigger: Trigger): Boolean =
+    private fun isOneShot(trigger: Trigger?): Boolean =
         trigger is Trigger.Immediate || (trigger as? Trigger.Time)?.isOneShot() == true
 
     private fun validContract(queued: QueuedAction): Boolean = when (val action = queued.action) {

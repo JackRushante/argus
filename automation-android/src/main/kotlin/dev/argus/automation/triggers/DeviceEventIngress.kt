@@ -7,6 +7,7 @@ import dev.argus.engine.model.ConnState
 import dev.argus.engine.model.MediaPlayState
 import dev.argus.engine.model.ModeKind
 import dev.argus.engine.model.ScreenEvent
+import dev.argus.engine.runtime.SpanPhase
 import dev.argus.engine.runtime.TriggerEnvelope
 import java.util.concurrent.ConcurrentHashMap
 
@@ -79,10 +80,11 @@ class DeviceEventIngress(
 
     /**
      * Tempo d'uso di oggi (0.8): [currentMinutes] ha raggiunto la soglia. [atMillis] è l'inizio del giorno
-     * locale, così la stessa soglia nello stesso giorno ha sempre lo stesso id e il motore non la riesegue.
+     * locale (per la fine di un intervallo, il suo inizio), così la stessa soglia nello stesso giorno ha sempre lo
+     * stesso id e il motore non la riesegue.
      */
-    suspend fun onAppUsage(pkg: String, previousMinutes: Int, currentMinutes: Int, atMillis: Long) {
-        parser.appUsage(pkg, previousMinutes, currentMinutes, atMillis)?.let { dispatcher.dispatch(it) }
+    suspend fun onAppUsage(pkg: String, previousMinutes: Int, currentMinutes: Int, atMillis: Long, phase: SpanPhase) {
+        parser.appUsage(pkg, previousMinutes, currentMinutes, atMillis, phase)?.let { dispatcher.dispatch(it) }
     }
 
     /**

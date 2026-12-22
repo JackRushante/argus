@@ -54,6 +54,7 @@ python e2e/runner.py                         # all three configurations, starts 
 python e2e/runner.py --config none           # one configuration (repeatable)
 python e2e/runner.py --only A01-notification,B01-wifi-off -v
 python e2e/runner.py --skip-install          # keep the APK already installed
+python e2e/runner.py --details               # open the detail screen of every rule (shizuku_root) instead of running it; fails if Argus closes
 python e2e/runner.py --stop-emulator         # switch the emulator off at the end
 python e2e/runner.py --list                  # the rules and their configurations
 python e2e/runner.py --check-suite           # schema and pairwise coverage, no phone needed

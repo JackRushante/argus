@@ -37,6 +37,8 @@ data class RuleRender(
     val exitLine: String? = null,
     /** 0.8: azioni eseguite alla fine dell'intervallo, rese come [program]. Vuoto se non ce ne sono. */
     val exitProgram: List<ProgramNode> = emptyList(),
+    /** Package sostituibile nominato dal trigger di fine («Cambia app»). */
+    val exitAppRef: AppRef? = null,
 )
 
 /**
@@ -184,8 +186,12 @@ sealed interface ChatError {
     // 0.3.5 (B11): errori spiegati col loro rimedio; ognuno ha testo EN/IT e un'azione utile.
     /** Chiave API rifiutata (401/403). Azione: apri Sistema. */
     data object Auth : ChatError
-    /** Limite di spesa dell'app o credito del provider esaurito. Azione: apri Sistema. */
+    /** Limite di spesa impostato nell'app. Azione: apri Sistema. */
     data object Budget : ChatError
+    /** Credito del provider esaurito (402): si ricarica sul sito del provider. */
+    data class ProviderCredit(val providerMessage: String? = null) : ChatError
+    /** 403 di moderazione: il provider ha bloccato il contenuto, la chiave va bene. */
+    data class Moderation(val providerMessage: String? = null) : ChatError
     /** Provider sovraccarico (429). */
     data object RateLimit : ChatError
     /** Risposta del modello tagliata dal limite di lunghezza. */
@@ -442,6 +448,8 @@ data class AutomationDetailState(
     val appChoices: List<AppChoiceUi>? = null,
     /** 0.7.2 (S8): la bozza viene da un file importato (`createdBy = IMPORT`), non dalla chat: l'approvazione lo dice. */
     val imported: Boolean = false,
+    /** 0.8.2: la regola salvata usa una vecchia regex per i codici: si può proporre l'estrattore OTP. */
+    val otpUpgrade: Boolean = false,
     /**
      * 0.7.2: etichette della regola salvata, con aggiungi e togli. `null` per una bozza: si etichetta una
      * regola salvata. Non cambiano la regola e non chiedono una nuova approvazione.
@@ -560,6 +568,7 @@ interface AutomationDetailCallbacks {
      * riapprovata; su una regola armata nasce una bozza di modifica, la regola resta com'è finché non la armi.
      */
     fun onChangeApp(slot: Int, packageName: String) {}
+    fun onUseOtpCopy() {}                    // 0.8.2: prepara la bozza con l'estrattore OTP, da approvare
     fun onAddLabel(label: String) {}         // 0.7.2: aggiunge un'etichetta (nessuna nuova approvazione)
     fun onRemoveLabel(label: String) {}      // 0.7.2: toglie un'etichetta
     /** 0.7.2: «Condividi» apre il foglio: il ViewModel prepara i testi in `share`. Default no-op, host-owned. */

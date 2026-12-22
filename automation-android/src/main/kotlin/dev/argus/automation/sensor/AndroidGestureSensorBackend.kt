@@ -136,7 +136,8 @@ class AndroidGestureSensorBackend internal constructor(
             listening = false
             if (watchingScreen) driver.unwatchScreen()
             watchingScreen = false
-            resetDetectors()
+            shake.reset()
+            flip.reset()
             return
         }
         if (!watchingScreen) {
@@ -147,7 +148,8 @@ class AndroidGestureSensorBackend internal constructor(
         if (!on) {
             if (listening != false) driver.stop()
             listening = false
-            resetDetectors()
+            shake.reset()
+            flip.pause()
             return
         }
         // Ricrea la registrazione: la prossimità serve solo col faccia in giù.
@@ -158,12 +160,6 @@ class AndroidGestureSensorBackend internal constructor(
             throw IllegalStateException("gesture_sensor_rejected")
         }
         listening = true
-    }
-
-    private fun resetDetectors() {
-        shake.reset()
-        flip.reset()
-        flip.proximityNear = null
     }
 
     private fun deliver(kind: SensorKind) {

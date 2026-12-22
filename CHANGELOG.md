@@ -2,6 +2,57 @@
 
 Release and engineering notes, newest first.
 
+## v0.8.2 (2026-12-22) — Fixes for spans, privacy, calls and calendar; one-time codes
+
+A release of fixes, from a full code audit of 0.8.1. Rules and data stay as they are; a few approved rules behave
+differently, listed under "Changed", and some shell and link rules may need a review, listed under "Security and
+privacy".
+
+### Security and privacy
+
+- Editing a rule in the chat no longer sends to the AI the HTTP header values written in the actions at the end of a
+  span. 0.8.0 hid only those of the other actions. If you edited in the chat a rule with a token there, change the token.
+- "What changes" now also shows a change of the end of a rule and of its confirmation; before, it could say that nothing
+  changed. Hidden characters are shown there too.
+- Shell commands: with functions, `set --`, `$1`, `$REPLY` or aliases, and with `content --where` or `--sort`, external data
+  must be a whole number. External data is refused when it goes to a program that starts a shell (`ionice … sh -c`,
+  `taskset`, `runcon`, `nc`). A saved rule that does this stops and asks for a review.
+- `open_url`: external data right after the site name (`https://example.com${x}`) is refused; put a `/` before it.
+- Answering a question of a rule from the notification now asks to unlock the phone.
+- Texts restored from a backup are always external data, and a restore never overwrites a saved value you already have.
+
+### Fixed
+
+- Spans: a value that cannot be put back is kept and tried again, and a notification says so; before, it was lost.
+- Spans: two meetings in a row keep the rule on until the last one ends; a night rule no longer starts in the morning
+  when the phone was off all night; two spans on the same value put it back when the last one ends; a span no longer
+  starts after its own end; brightness comes back to the phone's exact value.
+- Spans: the end on a contact's message ("until Anna writes to me"), AI actions at the end, and an end after some minutes
+  in an app now work.
+- Calendar: the start or the end of an event is no longer lost when the plan is made again just before it.
+- Calls: after a rejected call the other actions of the rule run too, and a second call uses its own number and SIM.
+- The phone can sleep during long waits, and a long recovery of a zone rule no longer blocks the other rules.
+- "Face down" no longer fires again when the screen goes off and on.
+- AI replies to messages with GPT-6 and the latest Claude models are no longer rejected. A provider with no credit left is
+  no longer shown as Argus's own spending limit.
+- A health alert opens its own rule even when another one is on screen.
+- Volume and ringer changes that the phone ignores are reported as failed.
+- Cancelling a request in the chat keeps the edit in progress and puts the text back in the field.
+- App checks, search, conflicts and the AI estimate include the end of a rule.
+- Argus is offered for NFC tags only while an armed rule uses them. The Log explains every outcome in words. "Remove
+  key" asks first, and a pasted import survives a rotation.
+
+### Changed
+
+- "Pause automations" no longer keeps a running span open: at its end the values are put back, and only the end actions
+  are skipped. Paused rules no longer run before the first unlock either.
+- Leaving every mode ends a span that ends on any change of mode. Dismissing a question counts as no answer.
+- `copy_to_clipboard` has a new option, `extract: "OTP"`: it copies only a one-time code, found without AI, and leaves
+  prices, dates, phone numbers and discount codes alone. The ready-made SMS rule uses it, and older rules show a
+  proposal to switch, to approve as always.
+- Android 17 can delay SMS codes for other apps by up to three hours: the rules that need them say so.
+- For local models the suggested context is now 24,000 to 32,000 tokens.
+
 ## v0.8.1 (2026-12-14) — Intent trigger, newer libraries
 
 A small release: one new trigger and the libraries updated since 0.8.0. Rules and data stay as they are.

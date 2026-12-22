@@ -113,6 +113,19 @@ class AndroidBaseActionSurface(
         audioManager.setStreamVolume(streamType(stream), level, 0)
     }
 
+    override fun currentStreamVolume(stream: VolumeStream): Int? =
+        audioManager.getStreamVolume(streamType(stream))
+
+    override fun minStreamVolume(stream: VolumeStream): Int =
+        audioManager.getStreamMinVolume(streamType(stream))
+
+    override fun currentRingerMode(): RingerMode? = when (audioManager.ringerMode) {
+        AudioManager.RINGER_MODE_NORMAL -> RingerMode.NORMAL
+        AudioManager.RINGER_MODE_VIBRATE -> RingerMode.VIBRATE
+        AudioManager.RINGER_MODE_SILENT -> RingerMode.SILENT
+        else -> null
+    }
+
     override fun setTorchMode(on: Boolean): Boolean {
         val cameraManager = appContext.getSystemService(CameraManager::class.java) ?: return false
         return try {

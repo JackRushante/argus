@@ -1,5 +1,7 @@
 package dev.argus.data.backup
 
+import dev.argus.engine.model.allActions
+import dev.argus.engine.model.allTriggers
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.AutomationDraft
 import dev.argus.engine.model.ConfidentialityLabel
@@ -38,7 +40,18 @@ enum class FieldToComplete {
  */
 object FieldsToComplete {
     fun of(draft: AutomationDraft): Set<FieldToComplete> = buildSet {
-        when (val trigger = draft.trigger) {
+        draft.allTriggers.forEach { addTrigger(it) }
+        draft.conditions?.let { addConditions(it) }
+        draft.allActions.forEach { addAction(it) }
+        if (draft.vars.any {
+                it is VarBinding.Literal && it.confidentiality == ConfidentialityLabel.SECRET &&
+                    it.value == PersonalDataStripper.REMOVED_SECRET
+            }
+        ) add(FieldToComplete.SECRET)
+    }
+
+    private fun MutableSet<FieldToComplete>.addTrigger(trigger: Trigger) {
+        when (trigger) {
             is Trigger.Notification -> {
                 if (trigger.conversationId == PersonalDataStripper.REMOVED_TEXT) add(FieldToComplete.CHAT)
                 if (trigger.sender == PersonalDataStripper.REMOVED_TEXT ||
@@ -52,15 +65,7 @@ object FieldsToComplete {
             is Trigger.Geofence -> if (trigger.resolveCurrentLocation) add(FieldToComplete.CURRENT_LOCATION)
             else -> Unit
         }
-        draft.conditions?.let { addConditions(it) }
-        draft.actions.forEach { addAction(it) }
-        if (draft.vars.any {
-                it is VarBinding.Literal && it.confidentiality == ConfidentialityLabel.SECRET &&
-                    it.value == PersonalDataStripper.REMOVED_SECRET
-            }
-        ) add(FieldToComplete.SECRET)
     }
-
     private fun MutableSet<FieldToComplete>.addConditions(condition: Condition) {
         when (condition) {
             is Condition.LocationIn ->

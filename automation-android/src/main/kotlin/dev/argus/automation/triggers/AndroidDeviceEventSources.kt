@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import dev.argus.device.AndroidUsageEventsSource
 import dev.argus.device.BatteryReading
 import dev.argus.device.PublicStateReader
+import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.ModeKind
 import dev.argus.engine.model.ScreenEvent
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,8 @@ class AndroidDeviceEventSources(
     private val appPackages: () -> Set<String> = { emptySet() },
     /** 0.8: regole armate `app_usage` (letto a ogni controllo del tempo d'uso). */
     private val appUsageWatches: () -> List<AppUsageWatch> = { emptyList() },
+    /** 0.8.2: da quando è in corso l'intervallo di una regola (letto a ogni controllo del tempo d'uso). */
+    private val spanOpenSince: suspend (AutomationId) -> Long? = { null },
     /** 0.8: intent attesi dalle regole armate `intent_received` (letto a ogni registrazione e a ogni consegna). */
     private val intentWatches: () -> Set<IntentWatch> = { emptySet() },
 ) {
@@ -385,9 +388,11 @@ class AndroidDeviceEventSources(
             zone = ZoneId::systemDefault,
             watches = appUsageWatches,
             store = PrefsAppUsageFiredStore(appContext),
-            emit = { pkg, previous, current, at ->
+            openSince = spanOpenSince,
+            emit = { reached ->
                 try {
-                    ingress.onAppUsage(pkg, previous, current, at)
+                    // L'attraversamento esatto della soglia: combacia solo con le regole che l'hanno uguale.
+                    ingress.onAppUsage(reached.pkg, reached.minutes - 1, reached.minutes, reached.atMillis, reached.phase)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {

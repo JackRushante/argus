@@ -14,11 +14,19 @@ import dev.argus.engine.runtime.FireClaimRequest
 import dev.argus.engine.runtime.FireClaimResult
 import dev.argus.automation.DeviceLocation
 import dev.argus.automation.CurrentLocationProvider
+import dev.argus.automation.RecoveryLauncher
 import dev.argus.engine.runtime.TriggerEnvelope
+import dev.argus.engine.runtime.TriggerEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +34,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GeofenceCoordinatorTest {
     @Test
     fun `new armed rule is prepared registered and activated`() = runTest {
@@ -152,6 +161,77 @@ class GeofenceCoordinatorTest {
         assertTrue(ingress.onTransition(rule.id, fingerprint, Transition.ENTER))
         assertEquals(1, envelopes.size)
         assertEquals(Transition.ENTER, requireNotNull(state.get(rule.id)).lastTransition)
+    }
+
+    // --- AM-10 (0.8.2): i recuperi non tengono occupato il coordinatore --------------------------
+
+    /** Un recupero lungo (la regola ha un'attesa) non blocca chi accende o spegne un'altra regola. */
+    @Test
+    fun `a slow recovery does not hold up the next reconcile`() = runTest {
+        val left = rule("left")
+        val half = rule("half")
+        val halfPrint = requireNotNull(half.approvalFingerprint)
+        val state = MemoryGeofenceStateStore()
+        listOf(left, half).forEach {
+            state.prepare(GeofenceRegistration.from(it))
+            state.activate(it.id, requireNotNull(it.approvalFingerprint))
+            state.beginTransition(it.id, it.approvalFingerprint!!, Transition.ENTER)
+        }
+        state.completeTransition(left.id, left.approvalFingerprint!!, 1)
+        val finish = CompletableDeferred<Unit>()
+        val delivered = mutableListOf<Pair<String, Transition>>()
+        val ingress = GeofenceEventIngress(state, GeofenceEventDispatcher {
+            val event = it.event as TriggerEvent.GeofenceTransitioned
+            delivered += event.automationId.value to event.transition
+            finish.await()
+        })
+        val rules = mutableListOf(left, half)
+        val coordinator = GeofenceCoordinator(
+            RulesStore(rules),
+            state,
+            RecordingBackend(),
+            // Fuori da entrambe le aree: l'uscita di `left` è andata persa, quella di `half` pure ma dopo l'ingresso.
+            CurrentLocationProvider { DeviceLocation(46.0, 10.0) },
+            ingress,
+            recoveryLauncher = RecoveryLauncher { block -> launch { block() } },
+        )
+
+        val report = withTimeout(1_000) { coordinator.reconcile(recreateOsRegistrations = true) }
+        assertEquals(setOf(left.id, half.id), report.recovered.toSet())
+        runCurrent()
+        assertEquals(setOf("left" to Transition.EXIT, "half" to Transition.ENTER), delivered.toSet())
+        withTimeout(1_000) { coordinator.reconcile() }
+
+        finish.complete(Unit)
+        advanceUntilIdle()
+        // Ogni regola nel suo ordine: prima il bordo rimasto a metà, poi quello perso.
+        assertEquals("half" to Transition.EXIT, delivered.last())
+        assertEquals(3, delivered.size)
+        assertEquals(Transition.EXIT, requireNotNull(state.get(half.id)).lastTransition)
+        assertEquals(halfPrint, requireNotNull(state.get(half.id)).approvalFingerprint)
+    }
+
+    /** Il bordo lasciato a metà si consegna, ma dopo un riavvio con posizione ignota lo stato resta sconosciuto. */
+    @Test
+    fun `a half delivered edge is delivered and then forgotten when the position is unknown`() = runTest {
+        val rule = rule("home")
+        val state = MemoryGeofenceStateStore().apply {
+            prepare(GeofenceRegistration.from(rule))
+            activate(rule.id, rule.approvalFingerprint!!)
+            beginTransition(rule.id, rule.approvalFingerprint!!, Transition.ENTER)
+        }
+        val envelopes = mutableListOf<TriggerEnvelope>()
+        val report = GeofenceCoordinator(
+            RulesStore(listOf(rule)),
+            state,
+            RecordingBackend(),
+            CurrentLocationProvider { null },
+            GeofenceEventIngress(state, GeofenceEventDispatcher { envelopes += it }),
+        ).reconcile(recreateOsRegistrations = true)
+        assertEquals(listOf(rule.id), report.recovered)
+        assertEquals(listOf(rule.id), report.markedUnknown)
+        assertEquals(1, envelopes.size)
+        assertNull(requireNotNull(state.get(rule.id)).lastTransition)
     }
 
     // --- B8 (0.7.2): un riavvio del solo processo non dimentica lo stato ------------------------

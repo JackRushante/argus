@@ -2,6 +2,7 @@ package dev.argus.automation.calendar
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.AutomationId
 
 /**
@@ -32,8 +33,17 @@ class PrefsCalendarFiredStore(context: Context) : CalendarFiredStore {
     }
 
     @Synchronized
+    override fun trackedSince(automationId: AutomationId, fingerprint: ApprovalFingerprint, armedAtMillis: Long): Long {
+        val key = TRACKED_PREFIX + automationId.value
+        val prefix = fingerprint.value + FIRE_AT_SEPARATOR
+        prefs.getString(key, null)?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.toLongOrNull()?.let { return it }
+        prefs.edit().putString(key, prefix + armedAtMillis).commit()
+        return armedAtMillis
+    }
+
+    @Synchronized
     override fun forget(automationId: AutomationId) {
-        prefs.edit().remove(firedKey(automationId)).commit()
+        prefs.edit().remove(firedKey(automationId)).remove(TRACKED_PREFIX + automationId.value).commit()
     }
 
     private fun entries(automationId: AutomationId): Set<String> =
@@ -45,6 +55,7 @@ class PrefsCalendarFiredStore(context: Context) : CalendarFiredStore {
         internal const val PREFS_NAME = "argus_calendar_trigger"
         private const val SCHEDULED_KEY = "scheduled"
         private const val FIRED_PREFIX = "fired."
+        private const val TRACKED_PREFIX = "tracked."
         private const val FIRE_AT_SEPARATOR = '@'
 
         /**

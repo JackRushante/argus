@@ -2,6 +2,7 @@ package dev.argus.engine.runtime
 
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.ActionTier
+import dev.argus.engine.model.ActionTypeIds
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.AutomationSchema
@@ -13,12 +14,17 @@ import dev.argus.engine.model.LiveSystemClock
 import dev.argus.engine.model.SpanPolicy
 import dev.argus.engine.model.SpanRecord
 import dev.argus.engine.model.SpanRestoreStep
+import dev.argus.engine.model.SpanSlot
+import dev.argus.engine.model.SpanValue
 import dev.argus.engine.model.Trigger
 import dev.argus.engine.model.allActions
+import dev.argus.engine.model.flattened
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -26,6 +32,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -60,6 +67,8 @@ class Engine(
     private val spans: SpanStore = MemorySpanStore(),
     /** 0.8 regole-intervallo: lettura dei valori prima del cambio. Default: niente si legge ⇒ niente si rimette. */
     private val spanDevice: SpanDevice = SpanDevice.UNAVAILABLE,
+    /** 0.8.2: avvisa quando un valore di un intervallo finito non è tornato com'era. */
+    private val restoreAlerts: SpanRestoreAlerts = SpanRestoreAlerts.NONE,
     private val now: () -> Long,
 ) {
     companion object {
@@ -96,8 +105,20 @@ class Engine(
          */
         private val PROGRAM_USER_STOPS = setOf(ProgramInterpreter.ASK_TIMEOUT)
 
-        /** Programma fermato perché la regola è stata spenta, cancellata o modificata durante l'esecuzione. */
+        /**
+         * Programma fermato perché la regola è stata spenta, cancellata o modificata durante l'esecuzione, o perché
+         * è arrivata la fine del suo intervallo.
+         */
         private const val PROGRAM_CANCELLED = "cancelled"
+
+        /** Una capacità che manca allo scatto: codice di [FirePolicy], blocca senza mettere la regola da rivedere. */
+        private const val CAPABILITY_UNAVAILABLE = "capability_unavailable"
+
+        /** Dopo tanti errori del telefono (non capacità mancanti) un valore non si ritenta più. */
+        const val MAX_RESTORE_FAILURES = 5
+
+        /** Quanto la fine aspetta l'azione d'inizio che sta cambiando un valore in quel momento. */
+        private const val STOP_START_RUN_MILLIS = 10_000L
 
         /**
          * 0.8: l'identità della fine di un intervallo per [eventId]: claim, journal e Log propri, così la
@@ -128,6 +149,48 @@ class Engine(
      */
     private val spanMutex = Mutex()
     private val restoring = mutableSetOf<AutomationId>()
+
+    /** Un'esecuzione d'inizio in corso di una regola-intervallo: la fine la ferma prima di rimettere i valori. */
+    private class StartRun {
+        val ended = CompletableDeferred<Unit>()
+
+        /** Tenuto mentre un'azione cambia un valore da rimettere: la fine aspetta che abbia finito. */
+        val changing = Mutex()
+
+        /** [block] se l'intervallo non è ancora finito, altrimenti null: dopo la fine non parte più niente. */
+        suspend fun <T : Any> unlessEnded(action: Action, block: suspend () -> T): T? = when {
+            ended.isCompleted -> null
+            SpanPolicy.slotOf(action) == null -> block()
+            else -> changing.withLock { if (ended.isCompleted) null else block() }
+        }
+    }
+
+    /** Le esecuzioni d'inizio in corso, per regola. Solo sotto [spanMutex]. */
+    private val startRuns = mutableMapOf<AutomationId, MutableList<StartRun>>()
+
+    private suspend fun <T> asStartRun(id: AutomationId, block: suspend (StartRun) -> T): T {
+        val run = StartRun()
+        spanMutex.withLock { startRuns.getOrPut(id) { mutableListOf() } += run }
+        try {
+            return block(run)
+        } finally {
+            withContext(NonCancellable) {
+                spanMutex.withLock {
+                    startRuns[id]?.let { runs ->
+                        runs -= run
+                        if (runs.isEmpty()) startRuns -= id
+                    }
+                }
+            }
+        }
+    }
+
+    /** La fine è arrivata: nessuna azione d'inizio parte più e quella che sta cambiando un valore finisce prima. */
+    private suspend fun stopStartRuns(id: AutomationId) {
+        val runs = spanMutex.withLock { startRuns[id]?.toList().orEmpty() }
+        runs.forEach { it.ended.complete(Unit) }
+        runs.forEach { run -> withTimeoutOrNull(STOP_START_RUN_MILLIS) { run.changing.withLock { } } }
+    }
 
     /** [block] con la regola presa per il ripristino; null se un altro ripristino della stessa regola è in corso. */
     private suspend fun <T> whileRestoring(id: AutomationId, block: suspend () -> T): T? {
@@ -258,6 +321,9 @@ class Engine(
      * spenta, da rivedere, riapprovata con un'altra impronta, senza più una fine) rimette subito i valori di
      * prima e si chiude. Android lo chiama all'avvio e a ogni cambio delle regole: così un intervallo non resta
      * mai applicato a una versione approvata diversa da quella che l'ha aperto. Ritorna le regole ripristinate.
+     *
+     * 0.8.2: poi ritenta i valori che la fine di un intervallo non è riuscita a rimettere (vedi [PendingRestore]).
+     * Android lo chiama anche quando torna una capacità e quando l'app torna in primo piano.
      */
     suspend fun reconcileSpans(): List<AutomationId> {
         val restored = mutableListOf<AutomationId>()
@@ -279,7 +345,82 @@ class Engine(
             if (spanStillOwnedBy(current, span)) continue
             if (restoreStaleSpan(span)) restored += span.automationId
         }
+        retryPendingRestores()
         return restored
+    }
+
+    /** Riprova i valori rimasti da rimettere. Uno che manca ancora resta in attesa, senza altre righe nel Log. */
+    private suspend fun retryPendingRestores() {
+        val waiting = try {
+            spans.pending()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return
+        }
+        if (waiting.isEmpty()) return
+        for ((id, due) in waiting.groupBy { it.automationId }) {
+            whileRestoring(id) {
+                // Riletti con la regola presa: un ripristino appena finito può averli già tolti.
+                val current = spans.pending().filter { it in due }
+                for (item in current) {
+                    val eventId = TriggerEventId("span_restore:${item.approvalFingerprint.value}:${item.sinceMillis}")
+                    val left = item.left
+                    val value = if (left == null) null else readValue(item.record.slot)
+                    if (left != null && value != null && !SpanPolicy.same(value, left)) {
+                        // Qualcuno l'ha cambiato dopo la fine: rimetterlo adesso disferebbe la sua scelta.
+                        spans.settle(item, null)
+                        continue
+                    }
+                    val results = putBack(
+                        due = listOf(item),
+                        event = TriggerEvent.ManualFired(id, item.approvalFingerprint),
+                        eventId = eventId,
+                        executionId = executionIds.create(id, eventId),
+                        priority = 0,
+                        firstPath = 1,
+                        journalAt = null,
+                        paths = mutableListOf(),
+                    )
+                    val atMillis = now().coerceAtLeast(0)
+                    if (results.none { it is ActionResult.Failure }) {
+                        recordAudit(AuditEvent(id, AuditKind.FIRED, atMillis, SpanCodes.EXIT, eventId))
+                    } else if (spans.pending().none { it.record.slot.key == item.record.slot.key }) {
+                        recordAudit(AuditEvent(id, AuditKind.ERROR, atMillis, SpanCodes.RESTORE_FAILED, eventId))
+                    }
+                }
+            }
+        }
+        // Se non è cambiato niente l'avviso resta com'è: chi l'ha tolto non se lo ritrova a ogni giro.
+        if (spans.pending() != waiting) alertPendingRestores()
+    }
+
+    private suspend fun closeStartQuestions(id: AutomationId) {
+        try {
+            confirmations.spanEnded(id)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // La fine va avanti: una domanda rimasta aperta scade comunque da sola.
+        }
+    }
+
+    private suspend fun alertPendingRestores() {
+        try {
+            restoreAlerts.update(spans.pending())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // L'avviso non cambia mai l'esito: il valore resta comunque in attesa.
+        }
+    }
+
+    private suspend fun readValue(slot: SpanSlot): SpanValue? = try {
+        spanDevice.read(slot)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     private fun spanStillOwnedBy(current: Automation?, span: ActiveSpan): Boolean =
@@ -321,7 +462,7 @@ class Engine(
 
     /** Un trigger combacia con l'evento per [phase]: un evento programmato per l'altra fase non conta. */
     private fun matchesPhase(spec: Trigger, event: TriggerEvent, phase: SpanPhase): Boolean {
-        if (!matcher.matches(spec, event)) return false
+        if (!matcher.matches(spec, event, phase)) return false
         val scheduled = (event as? TriggerEvent.Registered)?.spanPhase ?: return true
         return scheduled == phase
     }
@@ -386,7 +527,26 @@ class Engine(
                 exitMatch && span != null -> SpanPhase.EXIT
                 startMatch -> SpanPhase.START
                 // La fine di un intervallo che non è in corso: niente da rimettere, niente da eseguire.
-                else -> return null
+                else -> null
+            }
+            // 0.8.2: la fine è arrivata prima della risposta. Un «Esegui» toccato dopo aprirebbe un intervallo che
+            // nessuno chiude più, quindi le domande dell'inizio non valgono più, anche se non era ancora in corso.
+            if (phase != SpanPhase.START && automation.asksBeforeOrDuringStart()) {
+                closeStartQuestions(automation.id)
+            }
+            if (phase == null) return null
+            if (resumed != null && exit != null && span == null) {
+                // La domanda è rimasta senza risposta fino alla fine dell'intervallo: il programma d'inizio è finito lì.
+                recordAudit(
+                    AuditEvent(
+                        automationId = automation.id,
+                        kind = AuditKind.SUPPRESSED_NOT_ELIGIBLE,
+                        atMillis = batchNow,
+                        detail = ProgramInterpreter.ASK_RESUME_STALE,
+                        eventId = runEventId,
+                    ),
+                )
+                return null
             }
 
             // «Pausa automazioni» (F21): dopo il match, così il Log mostra solo le regole che
@@ -394,7 +554,12 @@ class Engine(
             // saltato non consuma cooldown né deduplica e alla ripresa non si recupera.
             // 0.7.2: decisa per regola, così la pausa di un gruppo (etichetta) segue la stessa strada.
             // Un programma ripreso a una domanda era già partito: come uno vivo, la pausa non lo ferma.
+            // 0.8.2: un intervallo già iniziato finisce anche in pausa. I valori tornano com'erano (la pausa ferma
+            // le regole, non tiene il telefono nello stato di una regola a metà); le azioni di fine no.
             val pauseCode = if (resumed == null) firingPause.pauseCodeFor(automation.id) else null
+            if (pauseCode != null && phase == SpanPhase.EXIT) {
+                return fireExit(automation, envelope, batchNow, state, stateProvider, skipActions = pauseCode)
+            }
             if (pauseCode != null) {
                 recordAudit(
                     AuditEvent(
@@ -402,7 +567,7 @@ class Engine(
                         kind = AuditKind.BLOCKED_POLICY,
                         atMillis = batchNow,
                         detail = pauseCode,
-                        eventId = if (phase == SpanPhase.EXIT) exitEventId(runEventId) else runEventId,
+                        eventId = runEventId,
                     ),
                 )
                 return null
@@ -411,6 +576,11 @@ class Engine(
             when (val decision = firePolicy.evaluate(automation, event, phase)) {
                 FirePolicyDecision.Allow -> Unit
                 is FirePolicyDecision.Block -> {
+                    // 0.8.2: a un'azione di fine manca qualcosa (Shizuku spento): i valori si rimettono lo stesso, ognuno
+                    // col suo controllo. Altrimenti l'intervallo resterebbe aperto fino alla fine successiva.
+                    if (phase == SpanPhase.EXIT && !decision.needsReview && decision.code == CAPABILITY_UNAVAILABLE) {
+                        return fireExit(automation, envelope, batchNow, state, stateProvider, skipActions = decision.code)
+                    }
                     if (decision.needsReview) {
                         automation.approvalFingerprint?.let { fingerprint ->
                             // Lifecycle (task #31-B): la quarantena toglie la regola dalle
@@ -623,21 +793,7 @@ class Engine(
                 return null
             }
 
-            // 0.8 regole-intervallo: le azioni d'inizio stanno per girare, la regola è in corso. Un intervallo già
-            // aperto resta quello: i valori già registrati non si registrano di nuovo.
-            val recording = if (exit != null) {
-                spans.open(automation.id, approvalFingerprint, batchNow)
-                exit.restore
-            } else {
-                false
-            }
-            val beforeLeaf: suspend (Action) -> Unit = if (recording) {
-                { action -> recordBefore(automation.id, approvalFingerprint, action, runEventId, executionId) }
-            } else {
-                NO_HOOK
-            }
-
-            val run = runActions(
+            suspend fun runStart(startRun: StartRun?, beforeLeaf: suspend (Action) -> Unit) = runActions(
                 automation = automation,
                 trigger = automation.trigger,
                 actions = automation.actions,
@@ -652,7 +808,24 @@ class Engine(
                 resumed = resumed,
                 reserved = emptyList(),
                 beforeLeaf = beforeLeaf,
+                phase = SpanPhase.START,
+                startRun = startRun,
             )
+            val run = if (exit == null) {
+                runStart(startRun = null, beforeLeaf = NO_HOOK)
+            } else {
+                asStartRun(automation.id) { startRun ->
+                    // 0.8 regole-intervallo: le azioni d'inizio stanno per girare, la regola è in corso. Un intervallo
+                    // già aperto resta quello: i valori già registrati non si registrano di nuovo.
+                    spans.open(automation.id, approvalFingerprint, batchNow)
+                    val beforeLeaf: suspend (Action) -> Unit = if (exit.restore) {
+                        { action -> recordBefore(automation.id, approvalFingerprint, action, runEventId, executionId) }
+                    } else {
+                        NO_HOOK
+                    }
+                    runStart(startRun, beforeLeaf)
+                }
+            }
             actionResults += run.results
             when (val finished = finishRun(automation, run, actionResults, runEventId, executionId, batchNow)) {
                 RunEnd.Cancelled -> {
@@ -702,7 +875,8 @@ class Engine(
      * 0.8: la fine di un intervallo in corso (policy già passata). Deduplica propria (mai la pausa dell'inizio),
      * poi, con `restore`, rimette i valori registrati al contrario (ognuno col suo controllo di capacità: uno che
      * manca non ferma gli altri), chiude l'intervallo ed esegue le azioni di fine, che hanno la loro pausa. Le
-     * condizioni della regola valgono solo per l'inizio: la fine rimette sempre.
+     * condizioni della regola valgono solo per l'inizio: la fine rimette sempre. Con [skipActions] (il codice di
+     * ciò che le blocca) si rimettono i valori e si saltano le sole azioni di fine.
      */
     private suspend fun fireExit(
         automation: Automation,
@@ -710,6 +884,7 @@ class Engine(
         batchNow: Long,
         state: BatchState,
         stateProvider: suspend (StateReadRequest) -> DeviceState,
+        skipActions: String? = null,
     ): FireOutcome? {
         val exit = requireNotNull(automation.exit)
         val event = envelope.event
@@ -763,29 +938,28 @@ class Engine(
                 }
             }
 
-            // Ripristino e chiusura insieme, con la regola presa: una regola spenta nello stesso istante non rimette
-            // due volte. Se l'intervallo nel frattempo è stato chiuso, questa fine non ha più nulla da fare. La
-            // chiusura viene dopo il ripristino: se il processo muore a metà, l'intervallo resta e si rimette poi.
+            // Prima si fermano le azioni d'inizio ancora in corso, così nessuna cambia un valore dopo che è tornato.
+            stopStartRuns(automation.id)
+
+            // La chiusura prende i valori da rimettere e li tiene fra quelli in attesa finché non sono tornati: se il
+            // processo muore a metà si rimettono poi, e una regola spenta nello stesso istante non rimette due volte.
+            // Se l'intervallo nel frattempo è stato chiuso, questa fine non ha più nulla da fare.
             // I passi di ripristino vanno nel journal dopo i numeri delle azioni di fine, così non si sovrappongono.
             val restorePaths = mutableListOf<ActionPath>()
             val stillOpen = whileRestoring(automation.id) {
-                val span = spans.get(automation.id)?.takeIf { it.approvalFingerprint == approvalFingerprint }
+                val due = spans.end(automation.id, approvalFingerprint, exit.restore, batchNow)
                     ?: return@whileRestoring false
-                if (exit.restore) {
-                    results += restoreRecords(
-                        records = span.records,
-                        event = event,
-                        automationId = automation.id,
-                        approvalFingerprint = approvalFingerprint,
-                        eventId = runEventId,
-                        executionId = executionId,
-                        priority = automation.priority,
-                        firstPath = exit.actions.size + 1,
-                        journalAt = batchNow,
-                        paths = restorePaths,
-                    )
-                }
-                spans.close(automation.id, approvalFingerprint)
+                results += putBack(
+                    due = due,
+                    event = event,
+                    eventId = runEventId,
+                    executionId = executionId,
+                    priority = automation.priority,
+                    firstPath = exit.actions.size + 1,
+                    journalAt = batchNow,
+                    paths = restorePaths,
+                )
+                if (due.isNotEmpty()) alertPendingRestores()
                 true
             } ?: false
             if (!stillOpen) {
@@ -796,7 +970,18 @@ class Engine(
                 return null
             }
 
-            if (exit.actions.isNotEmpty()) {
+            if (exit.actions.isNotEmpty() && skipActions != null) {
+                recordAudit(
+                    AuditEvent(
+                        automationId = automation.id,
+                        kind = AuditKind.BLOCKED_POLICY,
+                        atMillis = batchNow,
+                        detail = skipActions,
+                        eventId = runEventId,
+                        executionId = executionId,
+                    ),
+                )
+            } else if (exit.actions.isNotEmpty()) {
                 val retryAt = spans.claimExitCooldown(automation.id, batchNow, effectiveCooldown(automation))
                 if (retryAt != null) {
                     // La pausa delle azioni di fine non ferma mai il ripristino, già fatto qui sopra.
@@ -826,6 +1011,8 @@ class Engine(
                         resumed = null,
                         reserved = restorePaths,
                         beforeLeaf = NO_HOOK,
+                        phase = SpanPhase.EXIT,
+                        startRun = null,
                     )
                     results += run.results
                     when (finishRun(automation, run, results, runEventId, executionId, batchNow)) {
@@ -877,6 +1064,7 @@ class Engine(
      */
     private suspend fun restoreStaleSpan(span: ActiveSpan): Boolean {
         val atMillis = now().coerceAtLeast(0)
+        stopStartRuns(span.automationId)
         return whileRestoring(span.automationId) {
             val current = spans.get(span.automationId)
             if (current == null || current.approvalFingerprint != span.approvalFingerprint ||
@@ -884,12 +1072,12 @@ class Engine(
             ) return@whileRestoring false
             val eventId = TriggerEventId("span_restore:${span.approvalFingerprint.value}:${span.startedAtMillis}")
             val executionId = executionIds.create(span.automationId, eventId)
-            val results = restoreRecords(
-                records = current.records,
+            val due = spans.end(span.automationId, span.approvalFingerprint, restore = true, atMillis)
+                ?: return@whileRestoring false
+            val results = putBack(
+                due = due,
                 // Nessun evento ha chiuso l'intervallo: il ripristino è un gesto dell'app sulla regola approvata.
                 event = TriggerEvent.ManualFired(span.automationId, span.approvalFingerprint),
-                automationId = span.automationId,
-                approvalFingerprint = span.approvalFingerprint,
                 eventId = eventId,
                 executionId = executionId,
                 priority = 0,
@@ -908,7 +1096,7 @@ class Engine(
                     ),
                 )
             }
-            spans.close(span.automationId, span.approvalFingerprint)
+            if (due.isNotEmpty()) alertPendingRestores()
             recordAudit(
                 AuditEvent(
                     span.automationId,
@@ -923,15 +1111,14 @@ class Engine(
     }
 
     /**
-     * I valori di [records] rimessi al contrario (l'ultimo cambiato torna per primo). Ogni passo ha il controllo
-     * di capacità della policy e l'esecutore normale: un passo che fallisce non ferma gli altri. Con [journalAt]
-     * ogni passo va nel journal dell'esecuzione, ai percorsi da [firstPath] in poi (aggiunti a [paths]).
+     * I valori [due] rimessi nell'ordine dato (l'ultimo cambiato torna per primo). Ogni passo ha il controllo di
+     * capacità della policy e l'esecutore normale: un passo che fallisce non ferma gli altri. Un valore tornato esce
+     * da quelli in attesa; uno che non è tornato ci resta e si ritenta ([retryPendingRestores]). Con [journalAt] ogni
+     * passo va nel journal dell'esecuzione, ai percorsi da [firstPath] in poi (aggiunti a [paths]).
      */
-    private suspend fun restoreRecords(
-        records: List<SpanRecord>,
+    private suspend fun putBack(
+        due: List<PendingRestore>,
         event: TriggerEvent,
-        automationId: AutomationId,
-        approvalFingerprint: ApprovalFingerprint,
         eventId: TriggerEventId,
         executionId: ExecutionId,
         priority: Int,
@@ -940,40 +1127,39 @@ class Engine(
         paths: MutableList<ActionPath>,
     ): List<ActionResult> {
         val results = mutableListOf<ActionResult>()
-        for (record in records.asReversed()) {
-            val steps = SpanPolicy.restoreSteps(record)
+        for (item in due) {
+            val steps = SpanPolicy.restoreSteps(item.record)
             if (steps == null) {
+                // Un valore che non è della forma del suo slot non si rimette mai a caso: riprovare non serve.
                 results += ActionResult.Failure(SpanCodes.RESTORE_FAILED)
+                spans.settle(item, null)
                 continue
             }
+            val failures = mutableListOf<ActionResult.Failure>()
             for (step in steps) {
                 val index = results.size
                 val path = ActionPath((firstPath + index).toString())
                 val context = FireContext(
                     event = event,
                     state = DeviceState(),
-                    automationId = automationId,
-                    approvalFingerprint = approvalFingerprint,
+                    automationId = item.automationId,
+                    approvalFingerprint = item.approvalFingerprint,
                     eventId = eventId,
                     executionId = executionId,
                     actionIndex = index,
                     priority = priority,
                     actionPath = path.value,
+                    phase = SpanPhase.EXIT,
                 )
                 val result = try {
-                    when (step) {
-                        is SpanRestoreStep.Run -> when (val decision = firePolicy.evaluateRestore(step.action)) {
-                            FirePolicyDecision.Allow -> executor.execute(step.action, context)
-                            is FirePolicyDecision.Block -> ActionResult.Failure(decision.code)
-                        }
-                        SpanRestoreStep.ClearUserMode -> spanDevice.clearUserMode(context)
-                    }
+                    restoreStep(step, context)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     ActionResult.Failure(SpanCodes.RESTORE_FAILED)
                 }
                 results += result
+                if (result is ActionResult.Failure) failures += result
                 paths += path
                 if (journalAt != null) {
                     recordJournalAction(
@@ -982,7 +1168,8 @@ class Engine(
                             actionIndex = index,
                             actionType = when (step) {
                                 is SpanRestoreStep.Run -> step.action.journalType()
-                                SpanRestoreStep.ClearUserMode -> dev.argus.engine.model.ActionTypeIds.SET_USER_MODE
+                                SpanRestoreStep.ClearUserMode -> ActionTypeIds.SET_USER_MODE
+                                is SpanRestoreStep.RawBrightness -> ActionTypeIds.SET_BRIGHTNESS
                             },
                             outcome = result.journalOutcome(),
                             atMillis = now().coerceAtLeast(0),
@@ -992,8 +1179,35 @@ class Engine(
                     )
                 }
             }
+            spans.settle(item, if (failures.isEmpty()) null else stillPending(item, failures))
         }
         return results
+    }
+
+    private suspend fun restoreStep(step: SpanRestoreStep, context: FireContext): ActionResult = when (step) {
+        is SpanRestoreStep.Run -> allowedRestore(step.action) { executor.execute(step.action, context) }
+        SpanRestoreStep.ClearUserMode -> spanDevice.clearUserMode(context)
+        // Scrive la stessa impostazione di `set_brightness`, con la stessa capacità.
+        is SpanRestoreStep.RawBrightness -> allowedRestore(Action.SetBrightness(auto = step.auto)) {
+            spanDevice.restoreBrightness(step.raw, step.auto)
+        }
+    }
+
+    private suspend fun allowedRestore(action: Action, run: suspend () -> ActionResult): ActionResult =
+        when (val decision = firePolicy.evaluateRestore(action)) {
+            FirePolicyDecision.Allow -> run()
+            is FirePolicyDecision.Block -> ActionResult.Failure(decision.code)
+        }
+
+    /** [item] dopo un tentativo con [failures]; null se il telefono ha già quel valore o se riprovare non serve più. */
+    private suspend fun stillPending(item: PendingRestore, failures: List<ActionResult.Failure>): PendingRestore? {
+        val left = readValue(item.record.slot)
+        if (left != null && SpanPolicy.same(left, item.record.value)) return null
+        val temporary = failures.all { it.reason in RESTORE_WAITS }
+        val count = if (temporary) item.failures else item.failures + 1
+        if (count >= MAX_RESTORE_FAILURES) return null
+        val unchanged = item.left?.takeIf { left == null || SpanPolicy.same(it, left) }
+        return item.copy(left = unchanged ?: left, failures = count)
     }
 
     /**
@@ -1011,16 +1225,9 @@ class Engine(
         try {
             val span = spans.get(automationId)?.takeIf { it.approvalFingerprint == approvalFingerprint } ?: return
             if (slot.key in span.handled) return
-            val value = try {
-                spanDevice.read(slot)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-            val record = value?.let { SpanRecord(slot, it) }?.takeIf { SpanPolicy.restoreSteps(it) != null }
-            spans.record(automationId, approvalFingerprint, slot.key, record)
-            if (record == null) {
+            val record = readValue(slot)?.let { SpanRecord(slot, it) }?.takeIf { SpanPolicy.restoreSteps(it) != null }
+            // Il valore può arrivare anche da un ripristino ancora in attesa, che questo intervallo prende in carico.
+            if (!spans.record(automationId, approvalFingerprint, slot.key, record) && record == null) {
                 recordAudit(
                     AuditEvent(
                         automationId,
@@ -1056,7 +1263,8 @@ class Engine(
     /**
      * Esegue [actions] (quelle d'inizio o quelle di fine) per [trigger]: come programma P4 se la regola lo è,
      * altrimenti in sequenza. [beforeLeaf] parte prima di ogni azione foglia già risolta; [reserved] sono i
-     * percorsi del journal già usati in questa esecuzione (i passi di ripristino).
+     * percorsi del journal già usati in questa esecuzione (i passi di ripristino). [startRun] è l'esecuzione d'inizio
+     * di una regola-intervallo: quando arriva la fine, le azioni che restano non partono.
      */
     private suspend fun runActions(
         automation: Automation,
@@ -1073,6 +1281,8 @@ class Engine(
         resumed: ResumedQuestion?,
         reserved: List<ActionPath>,
         beforeLeaf: suspend (Action) -> Unit,
+        phase: SpanPhase,
+        startRun: StartRun?,
     ): RunResult {
         val offset = reserved.size
         if (AutomationSchema.requiresP4(automation)) {
@@ -1089,35 +1299,40 @@ class Engine(
             )
             val program = ProgramInterpreter(
                 runner = ProgramActionRunner { resolved, path ->
-                    val index = indexFor(path)
-                    beforeLeaf(resolved.action)
-                    val request = StateReadPlanner.forAction(resolved.action)
-                    val actionState = if (request.isEmpty) DeviceState() else stateProvider(request)
-                    val context = FireContext(
-                        event = event,
-                        state = actionState,
-                        automationId = automation.id,
-                        approvalFingerprint = approvalFingerprint,
-                        eventId = runEventId,
-                        executionId = executionId,
-                        actionIndex = index,
-                        priority = automation.priority,
-                        actionPath = path.value,
-                    )
-                    val p4Executor = resolvedExecutor
-                    when {
-                        // Cablato in P4-D2: il ResolvedActionExecutor Android frama i
-                        // RuntimeDataBinding fuori dal prompt e restituisce testo concreto per
-                        // le capture. Le barriere fail-closed p4_runtime_data_unavailable e
-                        // p4_generative_unavailable sono state rimosse insieme al wiring.
-                        p4Executor != null -> p4Executor.execute(resolved, context)
-                        // Senza executor risolto una capture NON è realizzabile (il boundary
-                        // flat sa solo SUBMITTED): resta fail-closed, mai un capture_missing.
-                        resolved.action.captureNameOrNull() != null -> ProgramActionResult(
-                            ActionResult.Failure("p4_capture_unavailable"),
+                    suspend fun runLeaf(): ProgramActionResult {
+                        val index = indexFor(path)
+                        beforeLeaf(resolved.action)
+                        val request = StateReadPlanner.forAction(resolved.action)
+                        val actionState = if (request.isEmpty) DeviceState() else stateProvider(request)
+                        val context = FireContext(
+                            event = event,
+                            state = actionState,
+                            automationId = automation.id,
+                            approvalFingerprint = approvalFingerprint,
+                            eventId = runEventId,
+                            executionId = executionId,
+                            actionIndex = index,
+                            priority = automation.priority,
+                            actionPath = path.value,
+                            phase = phase,
                         )
-                        else -> ProgramActionResult(executor.execute(resolved.action, context))
+                        val p4Executor = resolvedExecutor
+                        return when {
+                            // Cablato in P4-D2: il ResolvedActionExecutor Android frama i
+                            // RuntimeDataBinding fuori dal prompt e restituisce testo concreto per
+                            // le capture. Le barriere fail-closed p4_runtime_data_unavailable e
+                            // p4_generative_unavailable sono state rimosse insieme al wiring.
+                            p4Executor != null -> p4Executor.execute(resolved, context)
+                            // Senza executor risolto una capture NON è realizzabile (il boundary
+                            // flat sa solo SUBMITTED): resta fail-closed, mai un capture_missing.
+                            resolved.action.captureNameOrNull() != null -> ProgramActionResult(
+                                ActionResult.Failure("p4_capture_unavailable"),
+                            )
+                            else -> ProgramActionResult(executor.execute(resolved.action, context))
+                        }
                     }
+                    // Dopo la fine il programma d'inizio si annulla (runWhileApproved): qui si aspetta solo quello.
+                    if (startRun == null) runLeaf() else startRun.unlessEnded(resolved.action, ::runLeaf) ?: awaitCancellation()
                 },
                 stateProvider = stateProvider,
                 conditionEvaluator = evaluator,
@@ -1139,7 +1354,7 @@ class Engine(
                 },
                 questions = ProgramQuestions { question -> questions.ask(questionContext, question) },
             )
-            val result = runWhileApproved(automation, approvalFingerprint) {
+            val result = runWhileApproved(automation, approvalFingerprint, startRun) {
                 if (resumed == null) {
                     program.execute(
                         trigger = trigger,
@@ -1163,7 +1378,7 @@ class Engine(
         val results = mutableListOf<ActionResult>()
         // Percorsi del journal: quelli delle azioni (1, 2, …), poi saltando quelli già usati dal ripristino.
         val taken = reserved.mapTo(HashSet()) { it.value }
-        actions.forEachIndexed { position, action ->
+        for ((position, action) in actions.withIndex()) {
             val path = (position + 1).toString().takeIf { it !in taken } ?: (offset + position + 1).toString()
             val context = FireContext(
                 event = event,
@@ -1175,15 +1390,21 @@ class Engine(
                 actionIndex = offset + position,
                 priority = automation.priority,
                 actionPath = path,
+                phase = phase,
             )
-            beforeLeaf(action)
-            val result = try {
-                executor.execute(action, context)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ActionResult.Failure("executor_exception")
+            suspend fun runLeaf(): ActionResult {
+                beforeLeaf(action)
+                return try {
+                    executor.execute(action, context)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ActionResult.Failure("executor_exception")
+                }
             }
+            val result = if (startRun == null) runLeaf() else startRun.unlessEnded(action, ::runLeaf)
+            // La fine dell'intervallo è arrivata mentre l'inizio girava: il resto non parte.
+            if (result == null) return RunResult(results, PROGRAM_CANCELLED, program = true)
             results += result
             recordJournalAction(
                 ActionJournalEntry(
@@ -1291,10 +1512,12 @@ class Engine(
      * cancellano solo quella regola (anche durante un `wait`), senza abortire le altre candidate
      * dello stesso evento. Se il flusso di stato non è più verificabile l'esecuzione viene
      * invalidata: una regola lunga non continua con un'approvazione che non possiamo confermare.
+     * 0.8.2: anche la fine dell'intervallo ferma il programma d'inizio ([startRun]), come lo spegnimento.
      */
     private suspend fun runWhileApproved(
         automation: Automation,
         fingerprint: ApprovalFingerprint,
+        startRun: StartRun?,
         block: suspend () -> ProgramExecutionResult,
     ): ProgramExecutionResult = supervisorScope {
         val execution = async(start = CoroutineStart.UNDISPATCHED) { block() }
@@ -1320,7 +1543,11 @@ class Engine(
                 execution.onAwait { it }
                 invalidated.onAwait {
                     execution.cancelAndJoin()
-                    ProgramExecutionResult(emptyList(), stopCode = "cancelled")
+                    ProgramExecutionResult(emptyList(), stopCode = PROGRAM_CANCELLED)
+                }
+                startRun?.ended?.onAwait {
+                    execution.cancelAndJoin()
+                    ProgramExecutionResult(emptyList(), stopCode = PROGRAM_CANCELLED)
                 }
             }
         } finally {
@@ -1335,6 +1562,10 @@ class Engine(
             maxOf(automation.cooldownMs, MIN_GENERATIVE_COOLDOWN_MS)
         else automation.cooldownMs
 
+    /** La regola può avere una domanda aperta dell'inizio: la conferma, o un `ask` del suo programma. */
+    private fun Automation.asksBeforeOrDuringStart(): Boolean =
+        confirm != null || actions.flattened().any { it is Action.Ask }
+
     private fun Action.captureNameOrNull(): String? = when (this) {
         is Action.RunShell -> captureAs
         is Action.InvokeLlm -> captureAs
@@ -1346,3 +1577,6 @@ class Engine(
 }
 
 private val NO_HOOK: suspend (Action) -> Unit = {}
+
+/** Un ripristino non riuscito perché manca qualcosa che può tornare: si aspetta, senza contare i tentativi. */
+private val RESTORE_WAITS = setOf(SpanCodes.RESTORE_CAPABILITY_UNAVAILABLE, "capability_snapshot_unavailable")

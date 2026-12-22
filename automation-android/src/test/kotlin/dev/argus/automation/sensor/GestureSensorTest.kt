@@ -151,6 +151,34 @@ class GestureSensorTest {
         assertEquals(null, driver.watching, "senza regole niente receiver")
     }
 
+    /** AM-17: lo schermo che si spegne e si riaccende non è un gesto. */
+    @Test
+    fun `face down does not fire again when the screen goes off and on without lifting the phone`() = runTest {
+        val driver = FakeDriver(proximityAvailable = false)
+        val fired = mutableListOf<SensorKind>()
+        val backend = AndroidGestureSensorBackend(driver, CoroutineScope(UnconfinedTestDispatcher(testScheduler))) { fired += it }
+        backend.register(SensorKind.FLIP_FACE_DOWN)
+        var at = 0L
+        fun hold(z: Float) = repeat(40) {
+            at += 60
+            driver.samples!!.onAcceleration(0f, 0f, z, at)
+        }
+        hold(-g)
+        assertEquals(1, fired.size)
+        repeat(2) {
+            driver.watching!!(false)
+            driver.watching!!(true)
+            hold(-g)
+        }
+        assertEquals(1, fired.size)
+        // Rialzato e rigirato, anche a cavallo di uno spegnimento: è un gesto nuovo.
+        hold(g)
+        driver.watching!!(false)
+        driver.watching!!(true)
+        hold(-g)
+        assertEquals(2, fired.size)
+    }
+
     @Test
     fun `other kinds and phones without an accelerometer are unavailable`() = runTest {
         val backend = AndroidGestureSensorBackend(FakeDriver(), backgroundScope) { }

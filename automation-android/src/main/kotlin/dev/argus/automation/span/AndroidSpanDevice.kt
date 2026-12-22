@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import dev.argus.automation.DeviceStateSnapshotProvider
+import dev.argus.automation.base.AndroidSystemActionExecutor
 import dev.argus.engine.model.ChangeAuthor
 import dev.argus.engine.model.DndMode
 import dev.argus.engine.model.ModeSwitch
@@ -27,6 +28,7 @@ import dev.argus.engine.runtime.FireContext
 import dev.argus.engine.runtime.SpanCodes
 import dev.argus.engine.runtime.SpanDevice
 import dev.argus.engine.runtime.StateReadRequest
+import dev.argus.engine.runtime.TriggerEvent
 import dev.argus.engine.runtime.UserModeSwitcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -58,6 +60,15 @@ object SpanReadings {
     fun brightnessPercent(raw: Int): Int? {
         if (raw !in 0..255) return null
         return (0..100).minByOrNull { percent -> kotlin.math.abs(Math.round(percent * 255 / 100.0).toInt() - raw) }
+    }
+
+    /**
+     * La luminosità letta, col suo valore grezzo: la scala non è 0..255 su tutti i telefoni, e un valore che la
+     * percentuale non sa scrivere torna comunque com'era. null solo se non è un valore possibile.
+     */
+    fun brightness(raw: Int, auto: Boolean): SpanValue.Brightness? {
+        val level = brightnessPercent(raw.coerceAtMost(255)) ?: return null
+        return SpanValue.Brightness(level, auto, raw)
     }
 
     /** `on|off` dei lettori builtin; altro = non letto. */
@@ -94,6 +105,7 @@ object SpanReadings {
 class AndroidSpanDevice(
     context: Context,
     private val state: DeviceStateSnapshotProvider,
+    private val systemActions: AndroidSystemActionExecutor,
     private val modes: () -> UserModeSwitcher,
 ) : SpanDevice {
     private val appContext = context.applicationContext
@@ -128,7 +140,13 @@ class AndroidSpanDevice(
     }
 
     override suspend fun clearUserMode(context: FireContext): ActionResult = try {
-        when (modes().switchTo(null, ChangeAuthor.Rule(context.automationId))) {
+        val switched = modes().switchTo(
+            mode = null,
+            author = ChangeAuthor.Rule(context.automationId),
+            // Come `set_user_mode`: una fine arrivata da un cambio di modalità non ne accende altre.
+            causedByModeChange = context.event is TriggerEvent.UserModeChanged,
+        )
+        when (switched) {
             is ModeSwitch.Changed, ModeSwitch.Unchanged -> ActionResult.Success
             ModeSwitch.UnknownMode -> ActionResult.Failure(SpanCodes.RESTORE_FAILED)
         }
@@ -137,6 +155,9 @@ class AndroidSpanDevice(
     } catch (_: Exception) {
         ActionResult.Failure(SpanCodes.RESTORE_FAILED)
     }
+
+    override suspend fun restoreBrightness(raw: Int, auto: Boolean): ActionResult =
+        systemActions.restoreBrightness(raw, auto)
 
     private suspend fun builtin(key: String): String? =
         state.current(StateReadRequest(keys = setOf(key))).values[key]
@@ -159,8 +180,7 @@ class AndroidSpanDevice(
     private fun brightness(): SpanValue? {
         val raw = systemInt(Settings.System.SCREEN_BRIGHTNESS) ?: return null
         val mode = systemInt(Settings.System.SCREEN_BRIGHTNESS_MODE) ?: return null
-        val level = SpanReadings.brightnessPercent(raw) ?: return null
-        return SpanValue.Brightness(level, auto = mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+        return SpanReadings.brightness(raw, auto = mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
     }
 
     private fun systemInt(name: String): Int? = try {

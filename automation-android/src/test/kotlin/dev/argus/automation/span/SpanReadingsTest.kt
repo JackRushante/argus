@@ -3,6 +3,7 @@ package dev.argus.automation.span
 import android.app.UiModeManager
 import dev.argus.engine.model.DndMode
 import dev.argus.engine.model.NightMode
+import dev.argus.engine.model.SpanValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -35,6 +36,13 @@ class SpanReadingsTest {
         assertEquals(50, SpanReadings.brightnessPercent(128))
         assertNull(SpanReadings.brightnessPercent(256))
         assertNull(SpanReadings.brightnessPercent(-1))
+    }
+
+    @Test
+    fun `brightness keeps the raw value of the phone, also over 255`() {
+        assertEquals(SpanValue.Brightness(50, auto = false, raw = 128), SpanReadings.brightness(128, auto = false))
+        assertEquals(SpanValue.Brightness(100, auto = true, raw = 2_047), SpanReadings.brightness(2_047, auto = true))
+        assertNull(SpanReadings.brightness(-1, auto = false))
     }
 
     @Test

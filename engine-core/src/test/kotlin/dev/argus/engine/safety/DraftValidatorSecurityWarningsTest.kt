@@ -191,6 +191,30 @@ class DraftValidatorSecurityWarningsTest {
         }
     }
 
+    /** AS-11 (0.8.2). */
+    @Test
+    fun `external data attached to the site name is an error, a path, a port or a trusted value is not`() {
+        fun glued(url: String, vars: List<VarBinding> = listOf(smsBody)) =
+            "interpolation_tainted_authority" in errors(draft(listOf(Action.OpenUrl(url)), trigger = sms, vars = vars))
+        listOf(
+            "https://example.com\${body}",
+            "https://example.com\${body}/news",
+            "https://example.com.\${body}",
+            "https://\${body}.example.com/",
+            "https://\${body}example.com/",
+        ).forEach { assertTrue(glued(it), it) }
+        listOf(
+            "https://example.com/\${body}",
+            "https://example.com?q=\${body}",
+            "https://example.com:\${body}/",
+            "https://\${body}/a",
+            "https://www.\${body}/",
+            "https://bank.example@\${body}/",
+        ).forEach { assertFalse(glued(it), it) }
+        val fixed = VarBinding.Literal("fixed", "it", VarType.TEXT, ConfidentialityLabel.PUBLIC)
+        assertFalse(glued("https://\${fixed}.example.com/", listOf(fixed)))
+    }
+
     // --- caratteri invisibili ----------------------------------------------------------------------
 
     @Test

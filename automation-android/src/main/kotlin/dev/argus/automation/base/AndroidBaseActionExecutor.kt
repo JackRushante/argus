@@ -33,6 +33,7 @@ interface BaseActionSurface {
      */
     fun currentDndMode(): DndMode?
     fun setRingerMode(mode: RingerMode)
+    fun currentRingerMode(): RingerMode? = null
     /** Avvia il launcher del package; false se non esiste una entry avviabile. */
     fun launchPackage(pkg: String): Boolean
     fun openHttpUrl(url: String)
@@ -48,6 +49,9 @@ interface BaseActionSurface {
     /** Imposta il volume assoluto dello stream (`AudioManager.setStreamVolume`, flag 0). Il livello
      *  è già validato/clampato dall'executor. */
     fun setStreamVolume(stream: VolumeStream, level: Int)
+    /** Volume attuale e minimo dello stream; null = non leggibile, la modifica non si può ricontrollare. */
+    fun currentStreamVolume(stream: VolumeStream): Int? = null
+    fun minStreamVolume(stream: VolumeStream): Int = 0
     /** Torcia on/off via `CameraManager.setTorchMode`; false se nessuna camera con flash o
      *  CameraAccessException. */
     fun setTorchMode(on: Boolean): Boolean
@@ -108,13 +112,24 @@ class AndroidBaseActionExecutor(
         return false
     }
 
+    /** Come [dndApplied] per volume e suoneria; qui «non leggibile» non è un rifiuto. */
+    private suspend fun <T> applied(expected: T, read: () -> T?): Boolean {
+        repeat(DND_VERIFY_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(DND_VERIFY_DELAY_MILLIS)
+            val current = read() ?: return true
+            if (current == expected) return true
+        }
+        return false
+    }
+
     suspend fun setRinger(mode: RingerMode): ActionResult = guarded {
         // Silenziare (SILENT/VIBRATE) commuta il DND su Android moderni: richiede il policy grant.
         if (mode != RingerMode.NORMAL && !surface.isDndPolicyGranted()) {
             return ActionResult.Failure("ringer_policy_unavailable")
         }
         surface.setRingerMode(mode)
-        ActionResult.Success
+        if (applied(mode) { surface.currentRingerMode() }) ActionResult.Success
+        else ActionResult.Failure("ringer_change_not_applied")
     }
 
     suspend fun launchApp(pkg: String): ActionResult = guarded {
@@ -161,7 +176,10 @@ class AndroidBaseActionExecutor(
         val max = surface.maxStreamVolume(stream)
         val actual = if (level == 0) 0 else maxOf(1, Math.round(level / 100.0 * max).toInt())
         surface.setStreamVolume(stream, actual)
-        ActionResult.Success
+        // Android può ignorare in silenzio la modifica chiesta in background: si rilegge.
+        val expected = maxOf(actual, surface.minStreamVolume(stream))
+        if (applied(expected) { surface.currentStreamVolume(stream) }) ActionResult.Success
+        else ActionResult.Failure("volume_change_not_applied")
     }
 
     suspend fun setFlashlight(on: Boolean): ActionResult = guarded {
