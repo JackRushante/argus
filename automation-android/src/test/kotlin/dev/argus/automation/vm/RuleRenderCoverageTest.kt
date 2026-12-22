@@ -771,8 +771,11 @@ class RuleRenderCoverageTest {
                 mapOf("cmd" to ms("echo XYZ-cmd"), "captureAs" to ms("xyz_out")),
             ),
             "copy_to_clipboard" to case(
-                Action.CopyToClipboard("(XYZ\\d+)"),
-                mapOf("extractionRegex" to ms("(XYZ\\d+)")),
+                v(Action.CopyToClipboard("(XYZ\\d+)"), "extractionRegex" to ms("(XYZ\\d+)")),
+                v(
+                    Action.CopyToClipboard(extract = dev.argus.engine.model.ClipboardExtract.OTP),
+                    "extract" to ms(m("one-time code (OTP)", "codice monouso (OTP)")),
+                ),
             ),
             "copy_text" to case(Action.CopyText("XYZ-copy"), mapOf("text" to ms("XYZ-copy"))),
             "set_alarm" to case(
