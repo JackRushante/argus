@@ -164,11 +164,12 @@ sealed interface TriggerEvent {
     ) : TriggerEvent
 
     /**
-     * La modalità utente è passata da [from] (null = nessuna o ignota) a [to]. [chained] = il cambio l'ha
+     * La modalità utente è passata da [from] (null = nessuna o ignota) a [to] (null = nessuna: vale solo come fine
+     * di un intervallo, mai come inizio di una regola). [chained] = il cambio l'ha
      * fatto una regola scattata a sua volta da un cambio di modalità: nessuna regola `user_mode_changed`
      * lo riceve (il [TriggerMatcher] lo rifiuta), così due regole non si rimbalzano la modalità all'infinito.
      */
-    data class UserModeChanged(val to: String, val from: String?, val chained: Boolean = false) : TriggerEvent
+    data class UserModeChanged(val to: String?, val from: String?, val chained: Boolean = false) : TriggerEvent
 
     /**
      * Un'altra app ha inviato in broadcast l'intent [action]. [text] è il valore dell'extra [extraKey], già reso

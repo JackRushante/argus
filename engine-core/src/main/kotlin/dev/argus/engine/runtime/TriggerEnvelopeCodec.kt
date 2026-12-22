@@ -239,7 +239,8 @@ object TriggerEnvelopeCodec {
                 o.int("currentMinutes") ?: return null,
             )
             "user_mode" -> TriggerEvent.UserModeChanged(
-                o.string("to") ?: return null,
+                // null scritto da encode = «nessuna modalità»; assente o di un altro tipo = evento non valido.
+                o.string("to") ?: if (o["to"] is JsonNull) null else return null,
                 o.string("from"),
                 chained = o.bool("chained") == true,
             )

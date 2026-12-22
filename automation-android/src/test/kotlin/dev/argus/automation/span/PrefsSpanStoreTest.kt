@@ -9,6 +9,7 @@ import dev.argus.engine.model.SpanRecord
 import dev.argus.engine.model.SpanSlot
 import dev.argus.engine.model.SpanValue
 import dev.argus.engine.model.VolumeStream
+import dev.argus.engine.runtime.PendingRestore
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
@@ -51,7 +52,7 @@ class PrefsSpanStoreTest {
         val reopened = PrefsSpanStore(context)
         val span = assertNotNull(reopened.get(id))
         assertEquals(fingerprint, span.approvalFingerprint)
-        assertEquals(listOf(volume), span.records)
+        assertEquals(listOf(volume), span.records.map { it.copy(order = 0) })
         assertEquals(setOf(volume.slot.key, SpanSlot.Dnd.key), span.handled)
         assertEquals(listOf(span), reopened.all())
     }
@@ -67,11 +68,60 @@ class PrefsSpanStoreTest {
         )
         // Un secondo inizio non riapre: resta l'intervallo di prima, coi suoi valori.
         assertEquals(1_000, store.open(id, fingerprint, 5_000).startedAtMillis)
-        assertEquals(listOf(volume), store.get(id)?.records)
+        assertEquals(listOf(volume), store.get(id)?.records?.map { it.copy(order = 0) })
 
-        assertFalse(store.close(id, other))
-        assertTrue(store.close(id, fingerprint))
+        assertNull(store.end(id, other, restore = true, atMillis = 9_000))
+        assertEquals(listOf(volume), store.end(id, fingerprint, restore = true, atMillis = 9_000)?.map { it.record.copy(order = 0) })
         assertNull(PrefsSpanStore(context).get(id))
+    }
+
+    @Test
+    fun `a value still to put back survives a fresh store until it is settled`() = runTest {
+        val item = PrefsSpanStore(context).run {
+            open(id, fingerprint, 1_000)
+            record(id, fingerprint, volume.slot.key, volume)
+            requireNotNull(end(id, fingerprint, restore = true, atMillis = 9_000)).single()
+        }
+        assertEquals(id, item.automationId)
+        assertEquals(volume.value, item.record.value)
+
+        val reopened = PrefsSpanStore(context)
+        assertEquals(listOf(item), reopened.pending())
+        val retried = item.copy(left = SpanValue.Percent(80), failures = 1)
+        assertTrue(reopened.settle(item, retried))
+        assertFalse(reopened.settle(item, null), "un altro giro l'ha già aggiornato")
+        assertEquals(listOf(retried), PrefsSpanStore(context).pending())
+        assertTrue(PrefsSpanStore(context).settle(retried, null))
+        assertTrue(PrefsSpanStore(context).pending().isEmpty())
+        assertTrue(preferences.all.isEmpty())
+    }
+
+    @Test
+    fun `overlapping spans hand the original value over, also across processes`() = runTest {
+        val second = AutomationId("b")
+        PrefsSpanStore(context).apply {
+            open(id, fingerprint, 1_000)
+            record(id, fingerprint, volume.slot.key, volume)
+            open(second, other, 2_000)
+            record(second, other, volume.slot.key, volume.copy(value = SpanValue.Percent(5)))
+        }
+        assertEquals(emptyList<PendingRestore>(), PrefsSpanStore(context).end(id, fingerprint, restore = true, atMillis = 3_000))
+        val due = PrefsSpanStore(context).end(second, other, restore = true, atMillis = 4_000)
+        assertEquals<List<SpanValue>?>(listOf(volume.value), due?.map { it.record.value })
+    }
+
+    /** Un intervallo aperto dalla 0.8.1 (valori senza ordine e luminosità senza valore grezzo) si chiude come prima. */
+    @Test
+    fun `a span written by the previous version still ends`() = runTest {
+        preferences.edit().putString(
+            "span.${id.value}",
+            """{"fingerprint":"${fingerprint.value}","startedAtMillis":1000,"records":[""" +
+                """{"slot":{"type":"volume","stream":"MEDIA"},"value":{"type":"percent","level":30}},""" +
+                """{"slot":{"type":"brightness"},"value":{"type":"brightness","level":40,"auto":true}}],""" +
+                """"handled":["brightness","volume:MEDIA"]}""",
+        ).commit()
+        val due = assertNotNull(PrefsSpanStore(context).end(id, fingerprint, restore = true, atMillis = 9_000))
+        assertEquals(setOf(SpanValue.Percent(30), SpanValue.Brightness(40, auto = true)), due.map { it.record.value }.toSet())
     }
 
     @Test

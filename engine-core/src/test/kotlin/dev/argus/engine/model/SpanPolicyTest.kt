@@ -89,6 +89,11 @@ class SpanPolicyTest {
             listOf(SpanRestoreStep.Run(Action.SetBrightness(level = 30))),
             SpanPolicy.restoreSteps(SpanRecord(SpanSlot.Brightness, SpanValue.Brightness(30, auto = false))),
         )
+        // 0.8.2: col valore grezzo del telefono si rimette quello, che la percentuale non sa scrivere.
+        assertEquals(
+            listOf<SpanRestoreStep>(SpanRestoreStep.RawBrightness(2_047, auto = true)),
+            SpanPolicy.restoreSteps(SpanRecord(SpanSlot.Brightness, SpanValue.Brightness(100, auto = true, raw = 2_047))),
+        )
     }
 
     @Test

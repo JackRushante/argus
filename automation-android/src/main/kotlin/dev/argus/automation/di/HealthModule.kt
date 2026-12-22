@@ -15,6 +15,7 @@ import dev.argus.automation.health.HealthAlertStore
 import dev.argus.automation.health.HealthNotifier
 import dev.argus.automation.health.HealthReportingExecutionJournal
 import dev.argus.automation.health.RuleFailureMonitor
+import dev.argus.automation.health.SpanRestoreNotifier
 import dev.argus.automation.notification.ArgusNotificationListenerService
 import dev.argus.automation.notification.NotificationListenerConnection
 import dev.argus.automation.notification.NotificationListenerWatchdog
@@ -24,6 +25,7 @@ import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.Trigger
 import dev.argus.engine.model.listenedTriggers
 import dev.argus.engine.runtime.AutomationStore
+import dev.argus.engine.runtime.SpanRestoreAlerts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -42,6 +44,11 @@ object HealthModule {
     @Provides
     @Singleton
     fun healthNotifier(@ApplicationContext context: Context): HealthNotifier = AndroidHealthNotifier(context)
+
+    @Provides
+    @Singleton
+    fun spanRestoreAlerts(store: HealthAlertStore, notifier: HealthNotifier): SpanRestoreAlerts =
+        SpanRestoreNotifier(store, notifier)
 
     @Provides
     @Singleton

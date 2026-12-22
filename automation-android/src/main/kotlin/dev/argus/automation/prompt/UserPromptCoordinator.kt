@@ -108,7 +108,8 @@ class UserPromptCoordinator(
     private val pause: suspend (Long) -> Unit,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : ConfirmationGate, QuestionAsker {
-    private val waiters = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    /** Chi aspetta una domanda in questo processo; null = la domanda è chiusa senza risposta. */
+    private val waiters = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     override suspend fun request(request: ConfirmationRequest): ConfirmationRequestResult {
         val now = nowMillis()
@@ -153,7 +154,7 @@ class UserPromptCoordinator(
         )
         val prompt = (creation as? PendingPromptStore.Creation.Created)?.prompt
             ?: return QuestionOutcome.Unavailable(ASK_UNAVAILABLE)
-        val answer = CompletableDeferred<String>()
+        val answer = CompletableDeferred<String?>()
         waiters[prompt.id] = answer
         try {
             if (!surface.show(prompt, now)) return QuestionOutcome.Unavailable(ASK_NOTIFICATION_UNAVAILABLE)
@@ -173,8 +174,10 @@ class UserPromptCoordinator(
             return chosen?.let(QuestionOutcome::Answered) ?: QuestionOutcome.TimedOut
         } finally {
             withContext(NonCancellable) {
-                waiters.remove(prompt.id)
+                // Prima la domanda, poi chi l'aspetta: al contrario, uno sweep o un tocco in mezzo la vedrebbe senza
+                // programma e la farebbe proseguire una seconda volta.
                 store.remove(prompt.id)
+                waiters.remove(prompt.id)
                 surface.dismiss(prompt.id)
                 if (prompt.continuation != null) surface.cancelExpiry(prompt.id)
             }
@@ -255,6 +258,37 @@ class UserPromptCoordinator(
             }
         }
         return true
+    }
+
+    /**
+     * La notifica della domanda è stata scartata: nessuna risposta, da subito. Una conferma non esegue la regola, un
+     * `ask` prosegue come alla scadenza. Altrimenti la domanda resterebbe aperta ma invisibile, e la regola non ne
+     * farebbe un'altra. Un token sbagliato o una domanda già chiusa non fanno niente.
+     */
+    suspend fun dismissed(promptId: String, token: String?) {
+        val prompt = store.consume(promptId, token, nowMillis()) ?: return
+        surface.cancelExpiry(prompt.id)
+        when (prompt.kind) {
+            PromptKind.CONFIRM -> runs.closed(AutomationId(prompt.automationId), ConfirmationClosed.EXPIRED)
+            PromptKind.ASK -> {
+                val waiter = waiters[prompt.id]
+                if (waiter != null) waiter.complete(null) else resumeOrphan(prompt, QuestionOutcome.TimedOut)
+            }
+        }
+    }
+
+    /**
+     * L'intervallo della regola è finito: la sua conferma d'inizio e le domande rimaste senza il programma che le
+     * poneva si chiudono, senza eseguire niente. Un programma ancora vivo lo ferma il motore, con la sua domanda.
+     */
+    override suspend fun spanEnded(automationId: AutomationId) {
+        for (prompt in store.all()) {
+            if (prompt.automationId != automationId.value || waiters.containsKey(prompt.id)) continue
+            if (!store.remove(prompt.id)) continue
+            surface.dismiss(prompt.id)
+            surface.cancelExpiry(prompt.id)
+            if (prompt.kind == PromptKind.CONFIRM) runs.closed(automationId, ConfirmationClosed.EXPIRED)
+        }
     }
 
     /**

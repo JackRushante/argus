@@ -76,6 +76,19 @@ class AndroidHealthNotifier(context: Context) : HealthNotifier {
         manager.cancel(capabilityNotificationId(capability))
     }
 
+    override fun valuesNotRestored(count: Int) {
+        val title = appContext.getString(R.string.argus_health_not_restored_title)
+        val text = appContext.resources.getQuantityString(R.plurals.argus_health_not_restored_text, count, count)
+        post(
+            NOT_RESTORED_ID,
+            builder(title, text).setContentIntent(open(NOT_RESTORED_ID) { putExtra(HealthDeepLinks.EXTRA_OPEN_SYSTEM, true) }),
+        )
+    }
+
+    override fun clearValuesNotRestored() {
+        manager.cancel(NOT_RESTORED_ID)
+    }
+
     private fun builder(title: String, text: String): NotificationCompat.Builder =
         NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_argus_notification)
@@ -118,6 +131,7 @@ class AndroidHealthNotifier(context: Context) : HealthNotifier {
     internal companion object {
         const val CHANNEL_ID = "argus_health"
         private const val CAPABILITY_ID_BASE = 0x4EA1_7000
+        const val NOT_RESTORED_ID = 0x4EA1_7100
 
         fun openIntent(packageName: String): Intent = Intent(HealthDeepLinks.ACTION_OPEN)
             .setClassName(packageName, HealthDeepLinks.OPEN_ACTIVITY_CLASS)

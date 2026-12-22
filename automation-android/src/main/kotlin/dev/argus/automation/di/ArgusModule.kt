@@ -1113,6 +1113,7 @@ object ArgusModule {
         callerScope: dev.argus.automation.telephony.CallerScopeLog,
         spans: dev.argus.automation.span.PrefsSpanStore,
         spanDevice: dev.argus.automation.span.AndroidSpanDevice,
+        restoreAlerts: dev.argus.engine.runtime.SpanRestoreAlerts,
     ): Engine = Engine(
         store = store,
         executor = executor,
@@ -1134,6 +1135,7 @@ object ArgusModule {
         // 0.8: regole-intervallo («finché…, poi rimetti com'era»): stato persistito e lettura dei valori di prima.
         spans = spans,
         spanDevice = spanDevice,
+        restoreAlerts = restoreAlerts,
         now = System::currentTimeMillis,
     )
 
@@ -1152,9 +1154,10 @@ object ArgusModule {
     fun spanDevice(
         @ApplicationContext context: Context,
         state: DeviceStateSnapshotProvider,
+        systemActions: AndroidSystemActionExecutor,
         modes: dagger.Lazy<dev.argus.engine.runtime.UserModeSwitcher>,
     ): dev.argus.automation.span.AndroidSpanDevice =
-        dev.argus.automation.span.AndroidSpanDevice(context, state) { modes.get() }
+        dev.argus.automation.span.AndroidSpanDevice(context, state, systemActions) { modes.get() }
 
     /** 0.8: domande in attesa (confirm, ask), cifrate con la chiave delle risposte differite. */
     @Provides
