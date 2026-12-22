@@ -88,13 +88,13 @@ class LocalPresetsDialogTest {
             assertFalse(Regex("""(?<!\\)'""").containsMatchIn(text), "apostrofo non escapato in $key")
             assertFalse(Regex("""(?<!\\)'""").containsMatchIn(italian.getValue(key)), "apostrofo non escapato in it:$key")
         }
-        // La nota sul contesto cita i 16.000 token (con il separatore di ogni lingua).
-        assertTrue("16,000 tokens" in english.getValue("ai51_local_note"))
-        assertTrue("16.000 token" in italian.getValue("ai51_local_note"))
-        // Ogni server dice come portare il contesto a 16384.
+        // La nota sul contesto cita i 24.000-32.000 token (con il separatore di ogni lingua).
+        assertTrue("32,000 tokens" in english.getValue("ai51_local_note"))
+        assertTrue("32.000 token" in italian.getValue("ai51_local_note"))
+        // Ogni server dice come portare il contesto a 24576.
         listOf("ai51_local_hint_ollama", "ai51_local_hint_lmstudio", "ai51_local_hint_llamacpp").forEach { key ->
-            assertTrue("16384" in english.getValue(key), key)
-            assertTrue("16384" in italian.getValue(key), key)
+            assertTrue("24576" in english.getValue(key), key)
+            assertTrue("24576" in italian.getValue(key), key)
         }
     }
 
