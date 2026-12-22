@@ -38,6 +38,10 @@ jobs:
       - name: Unit tests and lint
         run: ./gradlew :engine-core:test testDebugUnitTest lintDebug --stacktrace
 
+      # R8 and resource shrinking run only in release: without keystore.properties the APKs stay unsigned.
+      - name: Assemble release (unsigned)
+        run: ./gradlew assembleRelease --stacktrace
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
