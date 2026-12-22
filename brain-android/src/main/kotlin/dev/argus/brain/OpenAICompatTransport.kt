@@ -473,7 +473,7 @@ class OpenAICompatTransport internal constructor(
             },
             maxTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_TOKENS) MAX_OUTPUT_TOKENS else null,
             maxCompletionTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_COMPLETION_TOKENS) MAX_OUTPUT_TOKENS else null,
-            reasoningEffort = config.reasoningEffort.wireValue,
+            reasoningEffort = actReasoningEffort(baseModel, hasTools = tools.isNotEmpty()),
             maxToolCalls = OPENROUTER_MAX_TOOL_CALLS.takeIf { openRouterWeb },
             responseFormat = responseFormat,
         )
@@ -490,6 +490,18 @@ class OpenAICompatTransport internal constructor(
                 ActResult(text = null, metaError = CompileMetaError.OUTPUT_TRUNCATED, usage = usage)
         }
     }
+
+    /**
+     * OpenAI accetta le funzioni su Chat Completions solo con `reasoning_effort: "none"`, e da GPT-5.1 in poi
+     * il valore di serie è un altro: senza il campo la risposta col reply tool è un 400. I modelli più vecchi
+     * (`gpt-5`, `gpt-5-mini`) non conoscono `none` e restano senza il campo.
+     */
+    private fun actReasoningEffort(model: String, hasTools: Boolean): String? =
+        if (hasTools && providerId == ProviderId.OPENAI && OPENAI_NONE_EFFORT.containsMatchIn(model)) {
+            ReasoningEffort.NONE.wireValue
+        } else {
+            config.reasoningEffort.wireValue
+        }
 
     /** Esito dei percorsi web in testo semplice (Responses, Gemini nativo): mai un testo tagliato. */
     private fun plainActResult(extraction: AgentMessageSupport.ReplyExtraction, usage: TurnUsage?): ActResult =
@@ -1117,6 +1129,7 @@ class OpenAICompatTransport internal constructor(
         const val GOOG_API_KEY_HEADER = "x-goog-api-key"
         const val HEALTH_PING = "ping"
         const val HEALTH_MAX_TOKENS = 1
+        val OPENAI_NONE_EFFORT = Regex("^gpt-(5\\.\\d|6)")
         const val MAX_OUTPUT_TOKENS = 2_048
         const val COMPILE_MAX_TOKENS = 8_192
         const val RESPONSES_MAX_OUTPUT_TOKENS = 2_048

@@ -49,6 +49,23 @@ class OpenAICompatTransportTest {
     @BeforeTest fun setUp() { server = MockWebServer().apply { start() } }
     @AfterTest fun tearDown() { runCatching { server.shutdown() } }
 
+    @Test fun `openai models that reason by default send reasoning_effort none with function tools`(): Unit = runBlocking {
+        val expected = mapOf("gpt-6-luna" to "none", "gpt-5.5" to "none", "gpt-5-mini" to null)
+        for ((model, effort) in expected) {
+            server.enqueue(jsonResponse(
+                """{"model":"$model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}""",
+            ))
+
+            transport(ProviderId.OPENAI, model = model)
+                .act(fireContext(), "rispondi", listOf("notification"), listOf("whatsapp_reply"))
+
+            val body = Json.parseToJsonElement(
+                assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8(),
+            ).jsonObject
+            assertEquals(effort, body["reasoning_effort"]?.jsonPrimitive?.content, model)
+        }
+    }
+
     private fun transport(
         providerId: ProviderId,
         model: String? = null,
