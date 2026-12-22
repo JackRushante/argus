@@ -54,7 +54,9 @@ import dev.argus.ui.model.iconFor
 import dev.argus.ui.preview.ArgusPreviewSurface
 import dev.argus.ui.preview.ArgusThemePreviews
 import dev.argus.ui.presentation.RenderLanguage
+import dev.argus.ui.presentation.RuleRenderDiff
 import dev.argus.ui.presentation.RuleRenderMapper
+import dev.argus.ui.presentation.RuleSection
 import dev.argus.ui.theme.ArgusRadius
 import dev.argus.ui.theme.ArgusSpacing
 import dev.argus.ui.theme.ArgusTheme
@@ -72,6 +74,14 @@ import dev.argus.ui.theme.RolePair
 internal fun stripWhenPrefix(line: String): String {
     val prefix = RenderLanguage.entries.map { RuleRenderMapper.whenPrefix(it) }.firstOrNull { line.startsWith(it) }
     return if (prefix != null) line.removePrefix(prefix) else line
+}
+
+/** Conferma, fine della regola-intervallo e azioni di fine, una riga ciascuna. */
+internal fun endLines(rule: RuleRender): List<String> {
+    val end = RuleRenderDiff.lines(rule)
+    return (end.getValue(RuleSection.CONFIRM) + end.getValue(RuleSection.EXIT)).map { line ->
+        listOfNotNull(line.text, line.shellCommand).joinToString(" · ")
+    }
 }
 
 /** Gli ERROR della bozza, nell'ordine in cui arrivano: ognuno si mostra per intero. */
@@ -177,6 +187,10 @@ private fun RuleTimeline(rule: RuleRender) {
             isLast = !hasConditions && !hasActions,
         ) {
             Text(rememberRevealed(stripWhenPrefix(rule.triggerLine)), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+            // Conferma e fine della regola: fanno parte di ciò che si approva, anche nella card.
+            endLines(rule).forEach {
+                Text(rememberRevealed(it), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         if (hasConditions) {
             TimelineStep(

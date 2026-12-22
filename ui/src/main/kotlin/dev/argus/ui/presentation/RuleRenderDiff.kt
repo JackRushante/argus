@@ -12,7 +12,7 @@ import dev.argus.ui.model.VarRow
 // =============================================================================
 
 /** Parte della regola a cui appartiene una riga. L'ordine è quello di lettura della regola. */
-enum class RuleSection { TRIGGER, COOLDOWN, CONDITIONS, VARIABLES, ACTIONS }
+enum class RuleSection { TRIGGER, COOLDOWN, CONFIRM, EXIT, CONDITIONS, VARIABLES, ACTIONS }
 
 enum class RuleChangeKind { ADDED, REMOVED, CHANGED }
 
@@ -49,12 +49,17 @@ object RuleRenderDiff {
 
     /** La regola come righe per sezione: le stesse che la linea del tempo dell'approvazione mostra. */
     internal fun lines(rule: RuleRender): Map<RuleSection, List<RenderLine>> = mapOf(
-        RuleSection.TRIGGER to listOf(RenderLine(rule.triggerLine)),
-        RuleSection.COOLDOWN to listOfNotNull(rule.cooldownLine?.let(::RenderLine)),
-        RuleSection.CONDITIONS to rule.conditionLines.map(::RenderLine),
+        RuleSection.TRIGGER to listOf(oneLine(rule.triggerLine)),
+        RuleSection.COOLDOWN to listOfNotNull(rule.cooldownLine?.let(::oneLine)),
+        RuleSection.CONFIRM to listOfNotNull(rule.confirmLine?.let(::oneLine)),
+        // La fine della regola-intervallo con le sue azioni: cambiarla cambia ciò che si esegue.
+        RuleSection.EXIT to listOfNotNull(rule.exitLine?.let(::oneLine)) + programLines(rule.exitProgram, 1),
+        RuleSection.CONDITIONS to rule.conditionLines.map(::oneLine),
         RuleSection.VARIABLES to rule.vars.map { RenderLine(varText(it)) },
         RuleSection.ACTIONS to programLines(rule.program.ifEmpty { rule.actions.map { ProgramNode.Leaf(it) } }, 0),
     )
+
+    private fun oneLine(text: String) = RenderLine(VisibleText.singleLine(text))
 
     private fun varText(row: VarRow): String =
         listOf(

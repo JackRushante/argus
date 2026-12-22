@@ -77,6 +77,42 @@ class RuleRenderDiffTest {
     }
 
     @Test
+    fun `a changed confirmation is a change`() {
+        val after = render().copy(confirmLine = "Asks for confirmation")
+
+        val change = RuleRenderDiff.diff(render(), after).single()
+
+        assertEquals(RuleSection.CONFIRM, change.section)
+        assertEquals(RuleChangeKind.ADDED, change.kind)
+    }
+
+    @Test
+    fun `a changed end of the rule or end action is a change`() {
+        val before = render().copy(
+            exitLine = "Until this happens: at 18:00",
+            exitProgram = listOf(ProgramNode.Leaf(row("Turn Wi-Fi off"))),
+        )
+        val laterEnd = before.copy(exitLine = "Until this happens: at 19:00")
+        val otherAction = before.copy(exitProgram = listOf(ProgramNode.Leaf(row("Run", shell = "id"))))
+
+        assertEquals(listOf(RuleSection.EXIT), RuleRenderDiff.diff(before, laterEnd).map { it.section })
+        val change = RuleRenderDiff.diff(before, otherAction).single()
+        assertEquals(RuleSection.EXIT, change.section)
+        assertEquals("id", change.new?.shellCommand)
+    }
+
+    @Test
+    fun `newlines in one-line texts stay visible`() {
+        val rule = render(trigger = "When: a\nb", conditions = listOf("c\nd")).copy(exitLine = "e\nf")
+
+        val lines = RuleRenderDiff.lines(rule)
+
+        assertEquals("When: a⏎b", lines.getValue(RuleSection.TRIGGER).single().text)
+        assertEquals("c⏎d", lines.getValue(RuleSection.CONDITIONS).single().text)
+        assertEquals("e⏎f", lines.getValue(RuleSection.EXIT).single().text)
+    }
+
+    @Test
     fun `a changed trigger is one changed row in the trigger section`() {
         val change = RuleRenderDiff.diff(render(), render(trigger = "When: every day at 09:00")).single()
 

@@ -58,6 +58,7 @@ import dev.argus.ui.model.RuleRender
 import dev.argus.ui.model.VarRow
 import dev.argus.ui.model.VarSensitivity
 import dev.argus.ui.model.iconFor
+import dev.argus.ui.presentation.VisibleText
 import dev.argus.ui.preview.ArgusPreviewSurface
 import dev.argus.ui.preview.ArgusThemePreviews
 import dev.argus.ui.theme.ArgusCode
@@ -277,7 +278,11 @@ private fun TriggerNote(icon: ImageVector, text: String, modifier: Modifier = Mo
         horizontalArrangement = Arrangement.spacedBy(ArgusSpacing.Medium),
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            rememberRevealed(VisibleText.singleLine(text)),
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

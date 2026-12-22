@@ -73,6 +73,8 @@
     <string name="rule_live_confirm">conferma live</string>
     <string name="rule_section_when">QUANDO</string>
     <string name="rule_section_only_if">SOLO SE</string>
+    <string name="rule_section_confirm">CONFERMA</string>
+    <string name="rule_section_end">FINE</string>
     <string name="rule_section_then">ALLORA</string>
     <string name="rule_section_variables">VARIABILI</string>
     <string name="rule_var_value_label">valore</string>
