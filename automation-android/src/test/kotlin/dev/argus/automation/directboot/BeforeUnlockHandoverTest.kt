@@ -20,9 +20,17 @@ import dev.argus.engine.runtime.ExecutionStatus
 import dev.argus.engine.runtime.FireClaimRequest
 import dev.argus.engine.runtime.FireClaimResult
 import dev.argus.engine.runtime.StableExecutionIdFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.Instant
@@ -233,6 +241,32 @@ class BeforeUnlockHandoverTest {
         val note = audit.events.single()
         assertEquals(AuditKind.BEFORE_UNLOCK_OFF, note.kind)
         assertEquals(BeforeUnlockCodes.OFF_RULE_CHANGED, note.detail)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    /** AM-9: the locked path cannot read the pauses, so a paused rule must not be in the copy at all. */
+    @Test
+    fun `a paused rule leaves the copy at once, keeps the option and comes back`() = runTest {
+        val optIns = MemoryOptIns(mapOf(rule.id to rule.approvalFingerprint!!))
+        val paused = MutableStateFlow(false)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val writer = BeforeUnlockCopyWriter(
+            store, optIns, storage, audit, { 1L }, scope,
+            pause = { paused.value },
+            pauseChanges = paused,
+        )
+        suspend fun copied(expected: Boolean) = withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while ((storage.locked { readCopy() } != null) != expected) delay(5) }
+        }
+        writer.start()
+        copied(true)
+        paused.value = true
+        copied(false)
+        assertEquals(setOf(rule.id), optIns.optIns.value.keys)
+        paused.value = false
+        copied(true)
+        assertEquals(emptyList(), audit.events)
+        scope.cancel()
     }
 
     @Test

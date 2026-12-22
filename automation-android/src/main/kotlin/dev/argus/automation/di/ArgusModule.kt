@@ -122,6 +122,7 @@ import dev.argus.automation.manual.ManualWorkLauncher
 import dev.argus.automation.manual.PrefsAutomationPauseStore
 import dev.argus.automation.labels.LabelAwarePause
 import dev.argus.automation.labels.LabelPauseStore
+import dev.argus.automation.labels.LabelsSnapshot
 import dev.argus.automation.labels.PrefsLabelPauseStore
 import dev.argus.automation.labels.RoomRuleLabelDirectory
 import dev.argus.automation.labels.RuleLabelDirectory
@@ -293,6 +294,7 @@ import dev.argus.shizuku.ShizukuPrivilegedShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -1697,7 +1699,22 @@ object ArgusModule {
         storage: DirectBootStorage,
         audit: AuditSink,
         @ApplicationScope scope: CoroutineScope,
-    ): BeforeUnlockCopyWriter = BeforeUnlockCopyWriter(store, optIns, storage, audit, System::currentTimeMillis, scope)
+        pause: LabelAwarePause,
+        global: AutomationPauseStore,
+        labels: RuleLabelDirectory,
+    ): BeforeUnlockCopyWriter = BeforeUnlockCopyWriter(
+        store,
+        optIns,
+        storage,
+        audit,
+        System::currentTimeMillis,
+        scope,
+        pause = pause,
+        // Etichette illeggibili: la pausa globale si segue comunque.
+        pauseChanges = combine(global.paused, labels.snapshot.catch { emit(LabelsSnapshot()) }) { paused, snapshot ->
+            paused to snapshot
+        },
+    )
 
     @Provides
     @Singleton
