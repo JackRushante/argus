@@ -49,6 +49,18 @@ class ClipboardCopierTest {
     }
 
     @Test
+    fun `the OTP option copies the code and stays neutral without one`() {
+        assertEquals(ActionResult.Success, copier.copyOtp(sms("482913 è il tuo codice di verifica")))
+        assertEquals("482913", manager.primaryClip?.getItemAt(0)?.text?.toString())
+
+        assertEquals(
+            ActionResult.SuccessWithDetail("otp_none_in_message"),
+            copier.copyOtp(sms("ci vediamo alle 18:30")),
+        )
+        assertEquals("482913", manager.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
     fun `without regex the whole message is copied`() {
         assertEquals(ActionResult.Success, copier.copy(sms("testo integrale"), extractionRegex = null))
         assertEquals("testo integrale", manager.primaryClip?.getItemAt(0)?.text?.toString())

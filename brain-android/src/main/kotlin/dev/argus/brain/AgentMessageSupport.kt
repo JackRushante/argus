@@ -827,8 +827,10 @@ Action, discriminated by "type":
   // set_brightness (write_setting screen_brightness only if set_brightness is not available); media
   // keys are media_control. Never invent cmd/svc subcommands that do not exist.
 - {"type":"copy_to_clipboard", "extractionRegex":string|null (deterministic regex: copies the
-   first capture group — or the whole match — from the trigger SMS/notification text; null = full
-   text; for OTPs use "(?:^|[^+0-9])([0-9]{4,8})(?:[^0-9]|${'$'})")}
+  first capture group, or the whole match, from the trigger SMS/notification text; null = full
+  text), "extract":"OTP" (optional)}  // for one-time / verification codes ALWAYS use
+  {"type":"copy_to_clipboard","extractionRegex":null,"extract":"OTP"}: Argus recognises the code itself and
+  copies nothing when there is none, so do not add a textMatch for the word "code" unless the user asks for it
 - {"type":"copy_text", "text":string}  // copies a LITERAL approved string to the clipboard; unlike
   copy_to_clipboard it needs no textual trigger. text supports ${'$'}{var} interpolation
 - {"type":"set_stored", "key":string, "op":"SET"|"INCREMENT"|"TOGGLE"|"CLEAR", "value":string|null,

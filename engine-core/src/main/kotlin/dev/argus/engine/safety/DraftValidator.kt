@@ -1596,6 +1596,9 @@ class DraftValidator(
                     (trigger is Trigger.PhoneState && trigger.event == PhoneEvent.SMS_RECEIVED)
                 if (!textual)
                     err("clipboard_source_missing", "Copia negli appunti richiede un trigger con testo (SMS o notifica)")
+                if (action.extract != null && action.extractionRegex != null) {
+                    err("clipboard_extract_and_regex", "Estrazione OTP e regex insieme: ne serve una sola")
+                }
                 action.extractionRegex?.let { pattern ->
                     if (!InterpolationPolicy.containsInterpolation(pattern) && !SafeExtractionRegex.isValid(pattern))
                         err(

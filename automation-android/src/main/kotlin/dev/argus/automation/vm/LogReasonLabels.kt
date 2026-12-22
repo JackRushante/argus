@@ -556,6 +556,10 @@ internal object LogReasonLabels {
             "the pattern used to pick the text is not valid",
             "il modello per estrarre il testo non è valido",
         ),
+        "otp_none_in_message" to Label(
+            "no code in the message",
+            "nessun codice nel messaggio",
+        ),
         "otp_not_found" to Label(
             "no code in the message",
             "nessun codice nel messaggio",

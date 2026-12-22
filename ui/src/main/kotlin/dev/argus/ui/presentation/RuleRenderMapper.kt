@@ -2,6 +2,7 @@ package dev.argus.ui.presentation
 
 import java.util.Locale
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.ClipboardExtract
 import dev.argus.engine.model.AppPackagePolicy
 import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.ActionTier
@@ -877,8 +878,14 @@ object RuleRenderMapper {
             iconKey = "clipboard",
             label = l.pick("Copy to clipboard", "Copia negli appunti"),
             // §5: la regex è il criterio reale di estrazione, resta visibile integrale.
-            detail = a.extractionRegex?.let { l.pick("extraction: $it", "estrazione: $it") }
-                ?: l.pick("the full text of the message", "il testo integrale del messaggio"),
+            detail = when {
+                a.extract == ClipboardExtract.OTP -> l.pick(
+                    "only the one-time code (OTP) found in the message",
+                    "solo il codice monouso (OTP) trovato nel messaggio",
+                )
+                else -> a.extractionRegex?.let { l.pick("extraction: $it", "estrazione: $it") }
+                    ?: l.pick("the full text of the message", "il testo integrale del messaggio")
+            },
         )
         is Action.CopyText -> row(
             iconKey = "clipboard",

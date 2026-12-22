@@ -5,6 +5,8 @@ import dev.argus.engine.model.Action
 import dev.argus.engine.model.AutomationDraft
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.Trigger
+import dev.argus.engine.runtime.ActionJournalEntry
+import dev.argus.engine.runtime.ActionJournalOutcome
 import dev.argus.engine.runtime.ExecutionCompletion
 import dev.argus.engine.runtime.ExecutionId
 import dev.argus.engine.runtime.ExecutionStatus
@@ -79,6 +81,17 @@ class RecentOutcomesTest {
     }
 
     @Test
+    fun `a run that found no code in the message is not an outcome`() = runTest {
+        val id = arm("otp")
+        fire(id, 10, ExecutionStatus.FAILED)
+        fire(id, 20, ExecutionStatus.SUCCEEDED, code = "otp_none_in_message")
+        // Se un'altra azione fallisce, l'esecuzione conta comunque.
+        fire(id, 30, ExecutionStatus.PARTIAL, code = "otp_none_in_message")
+
+        assertEquals(listOf(ExecutionStatus.PARTIAL, ExecutionStatus.FAILED), outcomes(id))
+    }
+
+    @Test
     fun `other rules do not leak in`() = runTest {
         val mine = arm("mine")
         val other = arm("other")
@@ -91,9 +104,14 @@ class RecentOutcomesTest {
 
     // ---- helpers (come RuleFireStatsTest) ------------------------------------------------------
 
-    private suspend fun fire(id: AutomationId, atMillis: Long, status: ExecutionStatus) {
+    private suspend fun fire(id: AutomationId, atMillis: Long, status: ExecutionStatus, code: String? = null) {
         val executionId = ExecutionId("exec-${sequence++}")
         assertIs<FireClaimResult.Claimed>(store.claimFire(claim(id, atMillis, executionId)))
+        if (code != null) {
+            journal.recordAction(
+                ActionJournalEntry(executionId, 0, "copy_to_clipboard", ActionJournalOutcome.SUCCEEDED, atMillis, code),
+            )
+        }
         journal.finish(ExecutionCompletion(executionId, status, atMillis, 0, 0, 0))
     }
 
