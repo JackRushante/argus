@@ -17,6 +17,7 @@ import dev.argus.automation.directboot.BeforeUnlockCopyWriter
 import dev.argus.automation.directboot.LockedProcess
 import dev.argus.automation.prompt.UserPromptStartup
 import dev.argus.manual.ManualWidgetRefresher
+import dev.argus.nfc.NfcTagComponentGate
 import dev.argus.ui.presentation.AppLabels
 import javax.inject.Inject
 
@@ -30,6 +31,7 @@ class ArgusApplication : Application(), DefaultLifecycleObserver {
     @Inject lateinit var userPrompts: UserPromptStartup
     @Inject lateinit var calendarTrigger: CalendarTriggerLifecycle
     @Inject lateinit var beforeUnlockCopy: BeforeUnlockCopyWriter
+    @Inject lateinit var nfcTagGate: NfcTagComponentGate
 
     override fun onCreate() {
         // 0.8, rules before the first unlock: the `:locked` process runs only the two direct-boot-aware receivers,
@@ -53,6 +55,8 @@ class ArgusApplication : Application(), DefaultLifecycleObserver {
         calendarTrigger.start()
         // 0.8: the device-encrypted copy of the rules opted in to run before the first unlock follows the rules.
         beforeUnlockCopy.start()
+        // Il trampolino dei tag NFC è acceso solo se una regola armata lo usa.
+        nfcTagGate.start()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

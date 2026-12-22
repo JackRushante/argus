@@ -106,9 +106,11 @@
         <!-- 0.8: trampolino invisibile dei tag NFC. ESPORTATO per forza (i filtri NFC del sistema): qualunque app
              può avviarlo con un id inventato, quindi una scansione è «verificata» solo se il chiamante iniziale è
              il servizio NFC (Android 15+); solo le verificate possono avviare shell o macro sullo schermo. Passa
-             la scansione al motore e si chiude senza mostrare nulla. -->
+             la scansione al motore e si chiude senza mostrare nulla. Spenta di serie: NfcTagComponentGate la accende
+             solo quando c'è una regola NFC armata. -->
         <activity
             android:name=".nfc.NfcTagActivity"
+            android:enabled="false"
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"
