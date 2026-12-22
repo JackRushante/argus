@@ -12,6 +12,7 @@ import dev.argus.engine.model.Action
 import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationStatus
+import dev.argus.engine.model.ExitSpec
 import dev.argus.engine.model.Trigger
 import dev.argus.engine.runtime.ActionJournalOutcome
 import dev.argus.engine.runtime.AuditKind
@@ -76,7 +77,7 @@ internal fun Automation.toAutomationRow(
         pendingEditDraftId = pendingEditDraftId,
         nextFireAtMillis = nextFireAt,
         actionSummary = render.actionSummary(),
-        appNames = appNamesOf(trigger, actions, appLabels),
+        appNames = appNamesOf(trigger, actions, appLabels, exit),
     )
 }
 
@@ -102,7 +103,7 @@ internal fun PendingDraft.toAutomationRow(
         lastFiredLabel = null,
         nextFireLabel = null,
         actionSummary = render.actionSummary(),
-        appNames = appNamesOf(draft.trigger, draft.actions, appLabels),
+        appNames = appNamesOf(draft.trigger, draft.actions, appLabels, draft.exit),
     )
 }
 
@@ -111,7 +112,8 @@ internal fun PendingDraft.toAutomationRow(
  * modello): le etichette delle azioni, senza doppioni, al più tre e poi «…». Per un programma P4 le foglie.
  */
 internal fun RuleRender.actionSummary(): String? {
-    val labels = actions.map { it.label }.ifEmpty { program.flatMap(::leafLabels) }
+    // Anche le azioni di fine: la ricerca della lista passa da qui.
+    val labels = (actions.map { it.label }.ifEmpty { program.flatMap(::leafLabels) } + exitProgram.flatMap(::leafLabels))
         .map(String::trim)
         .filter(String::isNotEmpty)
         .distinct()
@@ -128,9 +130,14 @@ private fun leafLabels(node: ProgramNode): List<String> = when (node) {
 }
 
 /** 0.7.2: nomi delle app che la regola nomina (quelli che il telefono conosce), per la ricerca. */
-internal fun appNamesOf(trigger: Trigger, actions: List<Action>, appLabels: Map<String, String>): List<String> {
+internal fun appNamesOf(
+    trigger: Trigger,
+    actions: List<Action>,
+    appLabels: Map<String, String>,
+    exit: ExitSpec? = null,
+): List<String> {
     if (appLabels.isEmpty()) return emptyList()
-    return AppPackages.packagesToCheck(trigger, actions).mapNotNull(appLabels::get).distinct()
+    return AppPackages.packagesToCheck(trigger, actions, exit).mapNotNull(appLabels::get).distinct()
 }
 
 internal fun reviewWarnings(

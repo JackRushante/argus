@@ -37,6 +37,8 @@ data class RuleRender(
     val exitLine: String? = null,
     /** 0.8: azioni eseguite alla fine dell'intervallo, rese come [program]. Vuoto se non ce ne sono. */
     val exitProgram: List<ProgramNode> = emptyList(),
+    /** Package sostituibile nominato dal trigger di fine («Cambia app»). */
+    val exitAppRef: AppRef? = null,
 )
 
 /**

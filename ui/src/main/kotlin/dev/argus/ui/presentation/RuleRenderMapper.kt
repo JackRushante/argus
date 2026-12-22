@@ -2,6 +2,7 @@ package dev.argus.ui.presentation
 
 import java.util.Locale
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.AppPackagePolicy
 import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.ActionTier
 import dev.argus.engine.model.Automation
@@ -203,7 +204,7 @@ object RuleRenderMapper {
             cooldownMs
         }
         // 0.7.0: i package sostituibili portano il loro slot («Cambia app»); l'ordine è quello di AppPackages.
-        val slots = AppPackages.slotsByAction(trigger, actions)
+        val slots = AppPackages.slotsByAction(trigger, actions, exit)
         return RuleRender(
             triggerLine = triggerLine(trigger, conversationLabels, l),
             triggerIconKey = triggerIconKey(trigger),
@@ -226,8 +227,12 @@ object RuleRenderMapper {
             exitLine = exit?.let {
                 RuleSpanRender.exitLine(it, triggerLine(it.trigger, conversationLabels, l), actions, l)
             },
-            // Nessuno slot «Cambia app» per le azioni di fine: AppPackages numera solo trigger e azioni d'inizio.
-            exitProgram = exit?.let { programNodes(it.actions, l, emptyMap()) }.orEmpty(),
+            exitProgram = exit?.let { programNodes(it.actions, l, slots) }.orEmpty(),
+            exitAppRef = exit?.let { end ->
+                val pkg = triggerPackage(end.trigger)?.takeIf(AppPackagePolicy::valid) ?: return@let null
+                // Il trigger di fine viene subito dopo gli slot d'inizio.
+                AppRef(AppPackages.refs(trigger, actions).size, pkg)
+            },
         )
     }
 

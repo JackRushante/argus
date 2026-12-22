@@ -51,6 +51,8 @@ import dev.argus.data.entities.ScheduledTimeAlarmEntity
 import dev.argus.engine.model.Action
 import dev.argus.engine.model.ActionTier
 import dev.argus.engine.model.AppPackages
+import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.flattened
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationDraft
 import dev.argus.engine.model.AutomationId
@@ -875,6 +877,7 @@ class AutomationDetailViewModel @Inject constructor(
                 armBlockedReason = warnings.firstOrNull { it.severity == Severity.ERROR }?.text,
                 estimatedLlmCallsPerDay = generativeEstimate(
                     snapshot.draft.actions,
+                    snapshot.draft.exit?.actions,
                     program = AutomationSchema.versionFor(snapshot.draft) == AUTOMATION_SCHEMA_VERSION_P4,
                     language,
                 ),
@@ -896,7 +899,7 @@ class AutomationDetailViewModel @Inject constructor(
                 usesShizuku = requiresShizuku(
                     CapabilityRequirements.derive(snapshot.draft),
                 ),
-                appInfo = appInfoFor(snapshot.draft.trigger, snapshot.draft.actions),
+                appInfo = appInfoFor(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit),
                 canChangeApp = snapshot.integrityError == null,
                 // S8: una bozza importata da file lo dice in approvazione.
                 imported = snapshot.createdBy == CreatedBy.IMPORT,
@@ -953,6 +956,7 @@ class AutomationDetailViewModel @Inject constructor(
                 armBlockedReason = warnings.firstOrNull { it.severity == Severity.ERROR }?.text,
                 estimatedLlmCallsPerDay = generativeEstimate(
                     automation.actions,
+                    automation.exit?.actions,
                     program = AutomationSchema.requiresP4(automation),
                     language,
                 ),
@@ -969,7 +973,7 @@ class AutomationDetailViewModel @Inject constructor(
                     automation.status == AutomationStatus.ARMED || automation.status == AutomationStatus.DISABLED
                 },
                 usesShizuku = requiresShizuku(automation.requiredCapabilities),
-                appInfo = appInfoFor(automation.trigger, automation.actions),
+                appInfo = appInfoFor(automation.trigger, automation.actions, automation.exit),
                 // Una regola armata non si modifica mai in place: «Cambia app» ne fa una bozza di modifica.
                 canChangeApp = automation.status == AutomationStatus.ARMED ||
                     automation.status == AutomationStatus.DISABLED,
@@ -1015,8 +1019,9 @@ class AutomationDetailViewModel @Inject constructor(
     private suspend fun appInfoFor(
         trigger: dev.argus.engine.model.Trigger,
         actions: List<Action>,
+        exit: ExitSpec?,
     ): Map<String, AppInfoUi> {
-        val packages = AppPackages.refs(trigger, actions).map { it.pkg }.distinct()
+        val packages = AppPackages.refs(trigger, actions, exit).map { it.pkg }.distinct()
         if (packages.isEmpty()) return emptyMap()
         return try {
             val names = appCatalog.launchableApps().associate { it.packageName to it.label }
@@ -1267,14 +1272,15 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun changeDraftApp(snapshot: PendingDraft, slot: Int, packageName: String): Boolean {
-        val replaced = AppPackages.replace(snapshot.draft.trigger, snapshot.draft.actions, slot, packageName)
+        val replaced = AppPackages.replace(snapshot.draft.trigger, snapshot.draft.actions, slot, packageName, snapshot.draft.exit)
             ?: return stayWith(cannotChangeAppText(language))
-        if (replaced.trigger == snapshot.draft.trigger && replaced.actions == snapshot.draft.actions) {
+        if (replaced == AppPackages.Replaced(snapshot.draft.trigger, snapshot.draft.actions, snapshot.draft.exit)) {
             return stayWith(sameAppText(language))
         }
         val revised = snapshot.draft.copy(
             trigger = replaced.trigger,
             actions = replaced.actions,
+            exit = replaced.exit,
             // La prosa del modello descriveva l'app di prima: non resta accanto a una regola che ne usa un'altra.
             rationale = "",
         )
@@ -1300,12 +1306,13 @@ class AutomationDetailViewModel @Inject constructor(
 
     private suspend fun changeArmedApp(automation: Automation, slot: Int, packageName: String): Boolean {
         val fingerprint = automation.approvalFingerprint ?: return stayWith(cannotChangeAppText(language))
-        val replaced = AppPackages.replace(automation.trigger, automation.actions, slot, packageName)
+        val replaced = AppPackages.replace(automation.trigger, automation.actions, slot, packageName, automation.exit)
             ?: return stayWith(cannotChangeAppText(language))
-        if (replaced.trigger == automation.trigger && replaced.actions == automation.actions) {
+        if (replaced == AppPackages.Replaced(automation.trigger, automation.actions, automation.exit)) {
             return stayWith(sameAppText(language))
         }
-        val editDraft = automation.toDraft().copy(trigger = replaced.trigger, actions = replaced.actions)
+        val editDraft = automation.toDraft()
+            .copy(trigger = replaced.trigger, actions = replaced.actions, exit = replaced.exit)
         val newId = DraftId(UUID.randomUUID().toString())
         return when (
             val result = drafts.create(
@@ -1396,15 +1403,24 @@ class AutomationDetailViewModel @Inject constructor(
      */
     private fun generativeEstimate(
         actions: List<Action>,
+        endActions: List<Action>?,
         program: Boolean,
         language: RenderLanguage,
     ): String? {
-        val worst = worstCaseAiCalls(actions)
-        if (worst <= 0L) return null
-        val calls = if (program) {
-            worst.coerceAtMost(ProgramInterpreter.MAX_GENERATIVE_CALLS_PER_EXECUTION.toLong())
-        } else {
-            worst
+        // Inizio e fine sono due esecuzioni, ognuna col suo tetto.
+        fun perExecution(list: List<Action>): Long {
+            val worst = worstCaseAiCalls(list)
+            if (!program) return worst
+            val attempts = if (hasConstrainedCall(list)) AiCallBounds.ATTEMPTS else 1
+            return worst.coerceAtMost(ProgramInterpreter.MAX_GENERATIVE_CALLS_PER_EXECUTION.toLong() * attempts)
+        }
+        val calls = perExecution(actions) + perExecution(endActions.orEmpty())
+        if (calls <= 0L) return null
+        if (endActions != null) {
+            return language.pick(
+                "At most $calls AI calls each time it starts and ends; minimum cooldown 60 s between two runs",
+                "Al massimo $calls chiamate AI ogni volta che comincia e finisce; cooldown minimo 60 s tra due esecuzioni",
+            )
         }
         return if (calls == 1L) {
             language.pick(
@@ -1425,16 +1441,23 @@ class AutomationDetailViewModel @Inject constructor(
             is Action.If -> maxOf(worstCaseAiCalls(action.then), worstCaseAiCalls(action.orElse))
             is Action.While -> worstCaseAiCalls(action.body) *
                 (action.maxIterations?.toLong() ?: AiCallBounds.WHILE_ITERATIONS)
+            // Una risposta vincolata fuori forma si richiede una seconda volta.
+            is Action.InvokeLlm -> if (action.output != null) AiCallBounds.ATTEMPTS.toLong() else 1L
             else -> if (action.tier == ActionTier.GENERATIVE) 1L else 0L
         }
         (total + calls).coerceAtMost(AiCallBounds.CEILING)
     }
+
+    private fun hasConstrainedCall(actions: List<Action>): Boolean =
+        actions.flattened().any { it is Action.InvokeLlm && it.output != null }
 
     private object AiCallBounds {
         /** Un conteggio da variabile vale fino al tetto del validatore (1000 giri). */
         const val WHILE_ITERATIONS = 1_000L
         /** Solo contro l'overflow: la nota mostra comunque il tetto del programma. */
         const val CEILING = 1_000_000L
+        /** Come `GenerativeActionLane`: una risposta vincolata fuori forma si richiede una seconda volta. */
+        const val ATTEMPTS = 2
     }
 
     private fun readerProbeLabel(

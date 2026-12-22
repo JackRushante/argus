@@ -25,4 +25,11 @@ class ConflictDetectorTest {
         val off = a("2", Trigger.Connectivity(ConnMedium.WIFI, ConnState.DISCONNECTED, "Casa"), Action.SetBluetooth(true))
         assertEquals(emptyList(), ConflictDetector().detect(listOf(on, off)))
     }
+
+    @Test fun `an end action conflicts like a start action`() {
+        val span = a("1", Trigger.Immediate, Action.SetBluetooth(true))
+            .copy(exit = ExitSpec(time, actions = listOf(Action.SetWifi(false))))
+        val w = ConflictDetector().detect(listOf(span, a("2", time, Action.SetWifi(true))))
+        assertTrue(w.any { it.targetKey == "wifi" })
+    }
 }

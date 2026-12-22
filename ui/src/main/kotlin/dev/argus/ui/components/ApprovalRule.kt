@@ -146,6 +146,9 @@ fun ApprovalRuleTimeline(
             // 0.8: conferma prima di eseguire e fine della regola-intervallo, con le sue azioni di fine.
             rule.confirmLine?.let { TriggerNote(Icons.Rounded.CheckCircle, it, Modifier.padding(top = 10.dp)) }
             rule.exitLine?.let { TriggerNote(Icons.Rounded.SwapHoriz, it, Modifier.padding(top = 10.dp)) }
+            rule.exitAppRef?.let { ref ->
+                AppRefLine(ref, appInfo[ref.packageName], onChangeApp, Modifier.padding(top = ArgusSpacing.Small))
+            }
             if (rule.exitProgram.isNotEmpty()) {
                 Box(Modifier.padding(top = ArgusSpacing.Small)) {
                     ProgramLevel(rule.exitProgram, 0, ArgusTheme.surfaces.card, appInfo, onChangeApp)

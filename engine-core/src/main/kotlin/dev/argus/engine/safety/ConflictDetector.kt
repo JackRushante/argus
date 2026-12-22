@@ -8,7 +8,7 @@ data class ConflictWarning(val targetKey: String, val automationIds: List<Automa
  *  NON è analisi statica completa dello spazio-trigger (indecidibile). Serve a segnalare, non a bloccare. */
 class ConflictDetector {
     private data class Setting(val key: String, val value: String)
-    private data class Entry(val auto: Automation, val setting: Setting)
+    private data class Entry(val auto: Automation, val trigger: Trigger, val setting: Setting)
 
     private fun setting(a: Action): Setting? = when (a) {
         is Action.SetWifi -> Setting("wifi", a.on.toString())
@@ -47,13 +47,19 @@ class ConflictDetector {
     }
 
     fun detect(automations: List<Automation>): List<ConflictWarning> {
-        val entries = automations.flatMap { a -> a.actions.mapNotNull { act -> setting(act)?.let { Entry(a, it) } } }
+        // Inizio e fine: ogni azione conta con il trigger che la avvia.
+        val entries = automations.flatMap { a ->
+            a.sections.flatMap { section ->
+                val trigger = section.trigger ?: return@flatMap emptyList()
+                section.actions.mapNotNull { act -> setting(act)?.let { Entry(a, trigger, it) } }
+            }
+        }
         val warnings = mutableListOf<ConflictWarning>()
         for (i in entries.indices) for (j in i + 1 until entries.size) {
             val e1 = entries[i]; val e2 = entries[j]
             if (e1.auto.id == e2.auto.id) continue
             if (e1.setting.key != e2.setting.key || e1.setting.value == e2.setting.value) continue
-            if (complementary(e1.auto.trigger, e2.auto.trigger)) continue
+            if (complementary(e1.trigger, e2.trigger)) continue
             warnings += ConflictWarning(e1.setting.key, listOf(e1.auto.id, e2.auto.id),
                 "'${e1.auto.name}' e '${e2.auto.name}' impostano '${e1.setting.key}' a valori opposti " +
                     "(${e1.setting.value} vs ${e2.setting.value}) su trigger potenzialmente sovrapposti")

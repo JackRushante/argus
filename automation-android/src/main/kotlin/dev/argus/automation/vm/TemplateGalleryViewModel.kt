@@ -141,7 +141,7 @@ class TemplateGalleryViewModel @Inject constructor(
                 triggerIconKey = render.triggerIconKey,
                 isGenerative = render.isGenerative,
                 needs = TemplateNeeds.of(
-                    CapabilityRequirements.derive(draft.trigger, draft.actions, draft.conditions, draft.vars),
+                    CapabilityRequirements.derive(draft),
                 ),
                 blanks = FieldsToComplete.of(draft).map { it.toUi() }.sortedBy { it.ordinal },
             )

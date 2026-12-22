@@ -42,6 +42,9 @@ import dev.argus.data.entities.AuditEntity
 import dev.argus.data.entities.AutomationEntity
 import dev.argus.data.entities.ScheduledTimeAlarmEntity
 import dev.argus.engine.model.Action
+import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.OutputKind
+import dev.argus.engine.model.OutputSpec
 import dev.argus.engine.model.ApprovalFingerprint
 import dev.argus.engine.model.ApprovalFingerprints
 import dev.argus.engine.model.ArgusJson
@@ -378,6 +381,31 @@ class AutomationDetailViewModelTest {
         assertEquals(
             "At most 30 AI calls each time it runs; minimum cooldown 60 s between two runs",
             many.state.value.detail?.estimatedLlmCallsPerDay,
+        )
+    }
+
+    @Test
+    fun `the AI estimate counts the end actions and the second attempt of constrained replies`() = runTest {
+        val repository = RoomDraftRepository(db)
+        val base = generativeDraft("span")
+        val constrained = base.draft.actions.map {
+            (it as Action.InvokeLlm).copy(output = OutputSpec(OutputKind.CHOICE, listOf("si", "no")))
+        }
+        assertIs<DraftWriteResult.Saved>(
+            repository.create(
+                base.copy(
+                    draft = base.draft.copy(exit = ExitSpec(Trigger.Immediate, actions = constrained)),
+                ),
+            ),
+        )
+        val source = RenderLanguageSource { RenderLanguage.EN }
+
+        val viewModel = viewModel("draft-span", RoomAutomationStore(db.automationDao()), DetailAuditRecorder(), languageSource = source)
+        awaitUntil("span loaded") { viewModel.state.value.detail != null }
+
+        assertEquals(
+            "At most 3 AI calls each time it starts and ends; minimum cooldown 60 s between two runs",
+            viewModel.state.value.detail?.estimatedLlmCallsPerDay,
         )
     }
 
@@ -1845,4 +1873,5 @@ internal class EnableFailingScheduler(
         }
         return ReconcileReport(emptyList(), emptyList(), emptyList(), listOf(AutomationId(automationId)))
     }
+
 }
