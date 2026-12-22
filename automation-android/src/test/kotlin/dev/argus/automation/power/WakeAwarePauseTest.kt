@@ -1,5 +1,9 @@
 package dev.argus.automation.power
 
+import dev.argus.automation.DispatchFrame
+import dev.argus.automation.connectivity.ConnectivitySentinelBackend
+import dev.argus.automation.foreground.ReceiverWorkLauncher
+import dev.argus.automation.foreground.SharedForegroundSentinel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -95,6 +99,44 @@ class WakeAwarePauseTest {
         // Il receiver ha tenuto sveglio il telefono per la ripresa con un lock breve.
         assertEquals(listOf("acquire:${WaitWakeSignals.RESUME_HOLD_MILLIS}"), resumeSystem.events)
         assertTrue(testScheduler.currentTime < 300_000, "la ripresa viene dalla sveglia, non dal delay")
+    }
+
+    /** AM-11: il receiver tiene sveglio il telefono e il dispatch dentro di lui pure, ma è un lavoro solo. */
+    @Test
+    fun `a wait inside a dispatch started by a receiver lets the phone sleep`() = runTest {
+        val pause = newPause()
+        val start = elapsed
+        val launcher = ReceiverWorkLauncher(
+            scope = this,
+            sentinel = SharedForegroundSentinel(
+                object : ConnectivitySentinelBackend {
+                    override suspend fun start() = true
+                    override suspend fun stop() = true
+                },
+            ),
+            wakeLock = wakeLock,
+        )
+        val frame = DispatchFrame(wakeLock)
+        var finished = false
+
+        launcher.launch("alarm") {
+            frame.run {
+                pause.pause(300_000)
+                assertEquals(1, wakeLock.activeHolders)
+            }
+            // Ciò che il receiver fa dopo il dispatch è ancora coperto.
+            assertEquals(1, wakeLock.activeHolders)
+            finished = true
+        }
+        runCurrent()
+        assertEquals(0, wakeLock.activeHolders)
+        assertEquals("release", system.events.last())
+
+        elapsed = start + 300_000
+        assertTrue(signals.wakeUp(1L))
+        runCurrent()
+        assertTrue(finished)
+        assertEquals(0, wakeLock.activeHolders)
     }
 
     @Test
