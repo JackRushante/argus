@@ -202,6 +202,28 @@ object TimeAlarmPlanner {
     private const val MINUTE_MILLIS = 60_000L
     const val NEXT_ALARM_RECOVERY_GRACE_MILLIS = 10L * 60 * 1_000
 
+    /**
+     * 0.8.2, regole-intervallo: l'inizio che vale ancora, fra quello dovuto a [dueAtMillis] e i successivi fino a
+     * [nowMillis]. Un inizio la cui fine ([end]) è già passata non vale più: a telefono spento per tutta la notte,
+     * al mattino la regola della notte non deve cominciare, perché nessuno la finirebbe. null = nessuno.
+     */
+    fun startStillOpen(start: Trigger, end: Trigger.Time, dueAtMillis: Long, nowMillis: Long): Long? {
+        var startAt = dueAtMillis
+        repeat(MAX_MISSED_SPANS) {
+            val endAt = nextFireMillis(end, startAt) ?: return startAt
+            if (endAt > nowMillis) return startAt
+            // Un inizio alla stessa ora della fine apre l'intervallo dopo.
+            startAt = (start as? Trigger.Time)?.let { nextFireMillis(it, endAt - 1) }?.takeIf { it <= nowMillis } ?: return null
+        }
+        return null
+    }
+
+    private fun nextFireMillis(trigger: Trigger.Time, afterMillis: Long): Long? =
+        TimeSpecs.nextFire(trigger, Instant.ofEpochMilli(afterMillis))?.toEpochMilli()
+
+    /** Intervalli saltati che si contano prima di arrendersi (e aspettare il prossimo inizio). */
+    private const val MAX_MISSED_SPANS = 2_000
+
     fun next(
         automation: Automation,
         after: Instant,
@@ -289,6 +311,11 @@ class TimeAlarmCoordinator(
      * vedono: ogni regola ha al più una sveglia per fase.
      */
     private val phase: SpanPhase = SpanPhase.START,
+    /**
+     * 0.8.2: solo per l'inizio, il coordinatore delle fini. Un inizio consegnato in ritardo guarda lì se la sua fine è
+     * già passata, e lascia consegnare prima la fine dell'intervallo precedente.
+     */
+    private val exits: TimeAlarmCoordinator? = null,
 ) {
     /** Il trigger che questo coordinatore pianifica per [automation], se è suo. */
     private fun triggerOf(automation: Automation): Trigger? =
@@ -359,11 +386,14 @@ class TimeAlarmCoordinator(
                 if (persisted != null && persisted.eventAtMillis <= currentNow.toEpochMilli()) {
                     // 0.8: «prima della sveglia» dopo che la sveglia è suonata non ha più senso.
                     val dueAt = persisted.eventAtMillis
-                    val stale = (triggerOf(automation) as? Trigger.NextAlarm)?.let { trigger ->
+                    // 0.8.2: una fine invece serve sempre, a qualunque ritardo: senza, l'intervallo resta aperto.
+                    val stale = phase == SpanPhase.START && (triggerOf(automation) as? Trigger.NextAlarm)?.let { trigger ->
                         !TimeAlarmPlanner.nextAlarmStillDue(trigger, dueAt, currentNow.toEpochMilli())
                     } == true
-                    if (reason.recoverDueAlarm && !stale) {
-                        dueRecoveries += automation.id to persisted.eventAtMillis
+                    val openAt = if (stale) null else startStillOpen(automation, persisted.approvalFingerprint, dueAt, currentNow)
+                    if (reason.recoverDueAlarm && openAt != null) {
+                        if (openAt != dueAt) state.upsert(persisted.copy(eventAtMillis = openAt, wakeAtMillis = openAt))
+                        dueRecoveries += automation.id to openAt
                         return@forEach
                     }
                     cancelAndForget(automation.id)
@@ -452,6 +482,16 @@ class TimeAlarmCoordinator(
         eventAtMillis: Long,
         deliveredFingerprint: ApprovalFingerprint?,
     ): AlarmDeliveryResult {
+        if (exits != null) {
+            // Letto prima di consegnare la fine dovuta: la sua sveglia è ciò che dice se l'inizio vale ancora.
+            val ended = mutex.withLock {
+                val automation = store.get(automationId)
+                val fingerprint = automation?.approvalFingerprint
+                fingerprint != null && startStillOpen(automation, fingerprint, eventAtMillis, now()) != eventAtMillis
+            }
+            exits.settleDue(automationId)
+            if (ended) return skipEndedStart(automationId, eventAtMillis)
+        }
         val prepared = when (
             val preparation = mutex.withLock {
                 val decided = prepareDelivery(automationId, eventAtMillis, now(), deliveredFingerprint)
@@ -494,6 +534,60 @@ class TimeAlarmCoordinator(
             }
         }
     }
+
+    /**
+     * L'inizio a [dueAtMillis] se la sua fine non è ancora passata, altrimenti quello dopo già dovuto, o null. Vale
+     * solo per l'inizio di una regola-intervallo che finisce a un orario o alla prossima sveglia.
+     */
+    private suspend fun startStillOpen(
+        automation: Automation,
+        fingerprint: ApprovalFingerprint,
+        dueAtMillis: Long,
+        currentNow: Instant,
+    ): Long? {
+        val end = automation.exit?.trigger
+        if (phase != SpanPhase.START || automation.approvalFingerprint != fingerprint) return dueAtMillis
+        return when (end) {
+            // Un orario che non si calcola lo giudica il planner, che mette la regola da rivedere.
+            is Trigger.Time -> runCatching {
+                TimeAlarmPlanner.startStillOpen(automation.trigger, end, dueAtMillis, currentNow.toEpochMilli())
+            }.getOrDefault(dueAtMillis)
+            // La sveglia di allora non si può più chiedere al telefono: vale quella pianificata per la fine.
+            is Trigger.NextAlarm -> dueAtMillis.takeUnless {
+                val endAt = exits?.scheduledAt(automation.id, fingerprint)
+                endAt != null && endAt > dueAtMillis && endAt <= currentNow.toEpochMilli()
+            }
+            else -> dueAtMillis
+        }
+    }
+
+    private suspend fun scheduledAt(automationId: AutomationId, fingerprint: ApprovalFingerprint): Long? =
+        mutex.withLock { state.get(automationId)?.takeIf { it.approvalFingerprint == fingerprint }?.eventAtMillis }
+
+    /** Consegna adesso l'occorrenza dovuta della regola, se c'è, e aspetta i recuperi già in corso. */
+    private suspend fun settleDue(automationId: AutomationId) {
+        suspend fun dueAt(): Long? = mutex.withLock {
+            state.get(automationId)?.eventAtMillis?.takeIf { it <= now().toEpochMilli() }
+        }
+        if (dueAt() == null) return
+        recoveryLane.withLock { dueAt()?.let { deliver(automationId, it, deliveredFingerprint = null) } }
+    }
+
+    /** La sveglia di un inizio la cui fine è già passata: non si consegna, si pianifica il prossimo. */
+    private suspend fun skipEndedStart(automationId: AutomationId, eventAtMillis: Long): AlarmDeliveryResult =
+        mutex.withLock {
+            val automation = store.get(automationId)
+            val persisted = state.get(automationId)
+            if (automation == null || automationId in inFlight || (persisted != null && persisted.eventAtMillis != eventAtMillis)) {
+                return@withLock AlarmDeliveryResult.Ignored
+            }
+            val result = when (scheduleLocked(automation, now(), existing = persisted)) {
+                ScheduleResult.FAILED -> deliveryFailed(automationId, "reschedule_failed")
+                else -> AlarmDeliveryResult.Ignored
+            }
+            syncWatchdogLocked()
+            result
+        }
 
     /** Sotto lock: decide e prepara la consegna; marca la regola in volo solo se si procede. */
     private suspend fun prepareDelivery(

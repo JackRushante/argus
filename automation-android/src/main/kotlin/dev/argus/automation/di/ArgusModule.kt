@@ -1594,6 +1594,7 @@ object ArgusModule {
         audit: AuditSink,
         oneShotConsumptions: OneShotConsumptionRegistry,
         launcher: ReceiverWorkLauncher,
+        exit: SpanExitTimeAlarms,
         @ApplicationContext context: Context,
     ): TimeAlarmCoordinator =
         TimeAlarmCoordinator(
@@ -1609,6 +1610,8 @@ object ArgusModule {
             recoveryLauncher = RecoveryLauncher { block -> launcher.launch("time_recovery", block) },
             // 0.8: le regole next_alarm leggono la prossima sveglia a ogni pianificazione.
             nextAlarmAt = AndroidNextAlarmClock(context)::nextAlarmAt,
+            // 0.8.2: un inizio in ritardo non parte se la sua fine è già passata.
+            exits = exit.coordinator,
         )
 
     /**
