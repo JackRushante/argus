@@ -186,8 +186,12 @@ sealed interface ChatError {
     // 0.3.5 (B11): errori spiegati col loro rimedio; ognuno ha testo EN/IT e un'azione utile.
     /** Chiave API rifiutata (401/403). Azione: apri Sistema. */
     data object Auth : ChatError
-    /** Limite di spesa dell'app o credito del provider esaurito. Azione: apri Sistema. */
+    /** Limite di spesa impostato nell'app. Azione: apri Sistema. */
     data object Budget : ChatError
+    /** Credito del provider esaurito (402): si ricarica sul sito del provider. */
+    data class ProviderCredit(val providerMessage: String? = null) : ChatError
+    /** 403 di moderazione: il provider ha bloccato il contenuto, la chiave va bene. */
+    data class Moderation(val providerMessage: String? = null) : ChatError
     /** Provider sovraccarico (429). */
     data object RateLimit : ChatError
     /** Risposta del modello tagliata dal limite di lunghezza. */

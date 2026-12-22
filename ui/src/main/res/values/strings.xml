@@ -101,6 +101,8 @@
     <string name="chat_error_malformed">The reply did not contain a valid rule. Retry or rephrase.</string>
     <string name="chat_error_auth">The service rejected the API key: check it in System.</string>
     <string name="chat_error_budget">Spending limit reached: change it in System.</string>
+    <string name="chat_error_provider_credit">The AI provider has no credit left: top it up on the provider\'s website.</string>
+    <string name="chat_error_moderation">The AI provider blocked this content (moderation). Rephrase the request.</string>
     <string name="chat_error_rate_limit">The service is overloaded (too many requests): try again shortly.</string>
     <string name="chat_error_output_truncated">The model\'s reply was cut off (length limit). Try again or use a model with more room.</string>
     <string name="chat_error_context_truncated">The server cut off the instructions: the model\'s context is too small. At least about 16,000 tokens are needed (for Ollama: OLLAMA_CONTEXT_LENGTH).</string>

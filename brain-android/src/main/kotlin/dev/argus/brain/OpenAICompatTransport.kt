@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -649,7 +650,7 @@ class OpenAICompatTransport internal constructor(
             val low = request.copy(reasoningEffort = ReasoningEffort.LOW.wireValue)
             execute(buildRequest(token, json.encodeToString(low)), ErrorDiagnostics(listOf(token), clientErrorsOnly))
         }
-        return parseChatResponse(body)
+        return parseChatResponse(body, listOf(token))
     }
 
     private fun buildRequest(token: String?, payload: String): Request {
@@ -749,13 +750,37 @@ class OpenAICompatTransport internal constructor(
             cachedInputTokens = u.promptTokensDetails?.cachedTokens?.takeIf { it >= 0 },
             reasoningTokens = u.completionTokensDetails?.reasoningTokens?.takeIf { it >= 0 },
             finishReason = choices.firstOrNull()?.finishReason,
-            webSearches = u.serverToolUse?.webSearchRequests
+            webSearches = (u.serverToolUseDetails ?: u.serverToolUse)?.webSearchRequests
                 ?.takeIf { it in 1..TurnUsage.MAX_WEB_SEARCHES }
                 ?.toInt(),
         )
     }
 
-    private fun parseChatResponse(body: String): ChatResponse = parseJson(body, ChatResponse.serializer())
+    /**
+     * OpenRouter può rispondere 200 con il solo `error` (il fornitore è fallito dopo le intestazioni): vale
+     * come l'errore HTTP del suo `code`, non come una risposta vuota.
+     */
+    private fun parseChatResponse(body: String, secrets: List<String?> = emptyList()): ChatResponse {
+        val response = parseJson(body, ChatResponse.serializer())
+        val error = response.error as? JsonObject
+        if (error == null || response.choices.isNotEmpty()) return response
+        val status = (error["code"] as? JsonPrimitive)?.intOrNull
+        throw TransportException(
+            status?.let { kindFor(it, body) } ?: TransportErrorKind.PROTOCOL,
+            "Provider error in a successful response",
+            statusCode = status,
+            providerMessage = ProviderErrorMessage.extract(body, secrets),
+        )
+    }
+
+    /** Un 403 di moderazione non è una chiave rifiutata: resta un errore HTTP 403, con il suo testo. */
+    private fun kindFor(status: Int, errorBody: String?): TransportErrorKind = when {
+        status == 403 && errorBody?.contains(MODERATION_MARK) == true -> TransportErrorKind.HTTP
+        status == 401 || status == 403 -> TransportErrorKind.AUTH
+        status == 402 -> TransportErrorKind.BUDGET
+        status == 429 -> TransportErrorKind.RATE_LIMIT
+        else -> TransportErrorKind.HTTP
+    }
 
     /** Deserializza in [T] mappando ogni fallita in un errore PROTOCOL tipizzato, senza ripubblicare il body. */
     private fun <T> parseJson(body: String, deserializer: DeserializationStrategy<T>): T =
@@ -882,12 +907,6 @@ class OpenAICompatTransport internal constructor(
 
     private fun readSuccessfulJson(response: Response, diagnostics: ErrorDiagnostics?): String {
         if (!response.isSuccessful) {
-            val kind = when (response.code) {
-                401, 403 -> TransportErrorKind.AUTH
-                402 -> TransportErrorKind.BUDGET
-                429 -> TransportErrorKind.RATE_LIMIT
-                else -> TransportErrorKind.HTTP
-            }
             val messageRequest = diagnostics?.takeIf { it.covers(response.code) }
             val probesReasoning = diagnostics?.detectMandatoryReasoning == true && response.code == 400
             val errorBody = if (messageRequest != null || probesReasoning) {
@@ -900,7 +919,7 @@ class OpenAICompatTransport internal constructor(
                 throw MandatoryReasoningRejected(providerMessage)
             }
             throw TransportException(
-                kind,
+                kindFor(response.code, errorBody),
                 "Provider HTTP ${response.code}",
                 statusCode = response.code,
                 providerMessage = providerMessage,
@@ -1070,6 +1089,7 @@ class OpenAICompatTransport internal constructor(
         val choices: List<Choice> = emptyList(),
         val usage: Usage? = null,
         val model: String? = null,
+        val error: JsonElement? = null,
     )
 
     @Serializable
@@ -1102,6 +1122,8 @@ class OpenAICompatTransport internal constructor(
         @SerialName("completion_tokens_details") val completionTokensDetails: CompletionTokensDetails? = null,
         /** OpenRouter: `usage.server_tool_use.web_search_requests` conta le ricerche del server tool. */
         @SerialName("server_tool_use") val serverToolUse: ChatServerToolUse? = null,
+        /** Il nome attuale dello stesso contatore. */
+        @SerialName("server_tool_use_details") val serverToolUseDetails: ChatServerToolUse? = null,
     )
 
     @Serializable
@@ -1129,6 +1151,8 @@ class OpenAICompatTransport internal constructor(
         const val GOOG_API_KEY_HEADER = "x-goog-api-key"
         const val HEALTH_PING = "ping"
         const val HEALTH_MAX_TOKENS = 1
+        /** Presente nei metadata del 403 di moderazione di OpenRouter. */
+        const val MODERATION_MARK = "\"flagged_input\""
         val OPENAI_NONE_EFFORT = Regex("^gpt-(5\\.\\d|6)")
         const val MAX_OUTPUT_TOKENS = 2_048
         const val COMPILE_MAX_TOKENS = 8_192

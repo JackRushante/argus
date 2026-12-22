@@ -527,6 +527,10 @@ internal fun ChatErrorBubble(
         is ChatError.MalformedReply -> stringResource(R.string.chat_error_malformed)
         ChatError.Auth -> stringResource(R.string.chat_error_auth)
         ChatError.Budget -> stringResource(R.string.chat_error_budget)
+        is ChatError.ProviderCredit ->
+            withProviderMessage(stringResource(R.string.chat_error_provider_credit), error.providerMessage)
+        is ChatError.Moderation ->
+            withProviderMessage(stringResource(R.string.chat_error_moderation), error.providerMessage)
         ChatError.RateLimit -> stringResource(R.string.chat_error_rate_limit)
         ChatError.OutputTruncated -> stringResource(R.string.chat_error_output_truncated)
         ChatError.ContextTruncated -> stringResource(R.string.chat_error_context_truncated)
@@ -615,6 +619,9 @@ private fun serverRejectedText(error: ChatError.ServerRejected): String {
     }
 }
 
+private fun withProviderMessage(text: String, providerMessage: String?): String =
+    providerMessage?.takeIf { it.isNotBlank() }?.let { "$text\n$it" } ?: text
+
 /** Codice tecnico mostrato nel dettaglio espandibile (non localizzato: serve a segnalare il problema). */
 internal fun chatErrorDetail(error: ChatError): String? = when (error) {
     ChatError.Timeout -> "timeout"
@@ -622,6 +629,8 @@ internal fun chatErrorDetail(error: ChatError): String? = when (error) {
     is ChatError.MalformedReply -> error.detail
     ChatError.Auth -> "auth"
     ChatError.Budget -> "budget"
+    is ChatError.ProviderCredit -> "provider_credit"
+    is ChatError.Moderation -> "moderation"
     ChatError.RateLimit -> "rate_limit"
     ChatError.OutputTruncated -> "output_truncated"
     ChatError.ContextTruncated -> "context_truncated"

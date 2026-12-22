@@ -100,6 +100,8 @@
     <string name="chat_error_malformed">La risposta non conteneva una regola valida. Riprova o riformula.</string>
     <string name="chat_error_auth">Chiave API rifiutata dal servizio: controllala in Sistema.</string>
     <string name="chat_error_budget">Limite di spesa raggiunto: modificalo in Sistema.</string>
+    <string name="chat_error_provider_credit">Credito del provider AI esaurito: ricaricalo sul sito del provider.</string>
+    <string name="chat_error_moderation">Il provider AI ha bloccato il contenuto (moderazione). Riformula la richiesta.</string>
     <string name="chat_error_rate_limit">Il servizio è sovraccarico (troppe richieste): riprova tra poco.</string>
     <string name="chat_error_output_truncated">La risposta del modello è stata tagliata (limite di lunghezza). Riprova o usa un modello con più spazio.</string>
     <string name="chat_error_context_truncated">Il server ha tagliato le istruzioni: il contesto del modello è troppo piccolo. Servono almeno circa 16.000 token (per Ollama: OLLAMA_CONTEXT_LENGTH).</string>
