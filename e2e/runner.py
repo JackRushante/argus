@@ -25,12 +25,14 @@ import pairwise  # noqa: E402
 from device import Emulator  # noqa: E402
 from rulescript import (  # noqa: E402
     HOOK_URI,
+    build_detail_script,
     build_script,
-    substitute,
     decode_result,
     encode_script_command,
     evaluate,
+    evaluate_detail,
     hook_error,
+    substitute,
 )
 from suite import effective, load_suite, validate  # noqa: E402
 
@@ -315,6 +317,25 @@ def run_config(emu, records, config, only, verbose) -> List[Result]:
     return results
 
 
+def run_details(emu: Emulator, records: List[dict], only, verbose: bool) -> List[Result]:
+    """Apre la scheda di ogni regola: i test unitari girano sulla JVM e non vedono cio' che solo Android rifiuta."""
+    results: List[Result] = []
+    selected = [r for r in records if not only or r["id"] in only]
+    for index, rec in enumerate(selected, 1):
+        started = time.time()
+        completed = emu.shell(encode_script_command(build_detail_script(rec)), timeout=90)
+        status, problems = evaluate_detail(completed.stdout)
+        details = {"output": completed.stdout[-6000:]} if verbose or status == "fail" else {}
+        note = "la regola e' rifiutata: nessuna scheda da aprire" if status == "skip" else ""
+        result = Result(id=rec["id"], title=rec["title"], config="scheda", status=status, problems=problems,
+                        seconds=round(time.time() - started, 1), note=note, details=details)
+        results.append(result)
+        mark = {"pass": "ok  ", "fail": "FAIL", "skip": "skip"}[status]
+        extra = f"  {problems[0][:200]}" if problems else ""
+        print(f"  [{index:3}/{len(selected)}] {mark} {rec['id']:<28} {result.seconds:5.1f}s{extra}", flush=True)
+    return results
+
+
 # ---------------------------------------------------------------------------------------------------
 # Rapporto
 
@@ -396,6 +417,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", action="append", choices=pairwise.CONFIGS, help="configurazione da eseguire (ripetibile; default: tutte)")
     parser.add_argument("--only", help="id delle regole, separati da virgola")
+    parser.add_argument("--details", action="store_true", help="invece di eseguire le regole ne apre la scheda e controlla che Argus non si chiuda")
     parser.add_argument("--apk", help="APK di debug sull'host (default: l'ultimo in $ARGUS_E2E_BUILDS)")
     parser.add_argument("--skip-install", action="store_true", help="non reinstalla l'APK (usa quello presente)")
     parser.add_argument("--no-start", action="store_true", help="non avvia l'emulatore se e' spento")
@@ -425,7 +447,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1 if gaps else 0
 
     only = set(args.only.split(",")) if args.only else None
-    configs = args.config or pairwise.CONFIGS
+    configs = args.config or (["none"] if args.details else pairwise.CONFIGS)
     emu = Emulator(verbose=args.verbose)
     if not args.no_start:
         emu.start()
@@ -447,7 +469,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for config in configs:
             statuses[config] = switch_config(emu, config, args.verbose)
             restore_baseline(emu)
-            results += run_config(emu, records, config, only, args.verbose)
+            results += run_details(emu, records, only, args.verbose) if args.details else run_config(emu, records, config, only, args.verbose)
             restore_baseline(emu)
             # Rapporto parziale dopo ogni configurazione: una corsa interrotta non perde quelle gia' finite.
             write_report(Path(args.report_dir), records, results, statuses, meta())

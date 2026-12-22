@@ -187,8 +187,11 @@ private data class DetailTarget(
     val automationId: String? = (automation?.id ?: draft?.automationId)?.value
 }
 
-/** Le regex «da 4 a 8 cifre» dei vecchi modelli e prompt per i codici. */
-private val DIGIT_CODE_REGEX = Regex("""(\[0-9]|\\d)\{[4-8](,[4-8]?)?}""")
+/**
+ * Le regex «da 4 a 8 cifre» dei vecchi modelli e prompt per i codici. La graffa finale ha la sua `\`: Android rifiuta
+ * una graffa sciolta, la JVM dei test la accetta (`AndroidRegexSyntaxTest`).
+ */
+private val DIGIT_CODE_REGEX = Regex("""(\[0-9]|\\d)\{[4-8](,[4-8]?)?\}""")
 
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
