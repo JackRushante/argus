@@ -373,6 +373,10 @@ object ValidationMessages {
             "The conversation id cannot be empty.",
             "L'id della conversazione non può essere vuoto.",
         ),
+        "conversation_id_unresolved" to t(
+            "The contact was not recognised: add it to the whitelist and ask again.",
+            "Contatto non riconosciuto: aggiungilo alla whitelist e richiedi di nuovo la regola.",
+        ),
         "sender_spoofable" to t(
             "Matching by display name can be spoofed: prefer a verified conversation.",
             "Il confronto per nome visualizzato è falsificabile: meglio una conversazione verificata.",

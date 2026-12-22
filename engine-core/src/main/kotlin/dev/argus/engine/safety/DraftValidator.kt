@@ -42,6 +42,8 @@ class DraftValidator(
         const val FORBIDDEN_PREFIX = "automation."
         const val FORBIDDEN_PREFIX_BARE = "automation"
 
+        private val UNRESOLVED_ALIAS = Regex("contact_\\d+")
+
         val WHATSAPP_PACKAGES = ReplyChannels.WHATSAPP_PACKAGES
         val REPLY_TOOLS = setOf("whatsapp_reply")
         const val ARGUS_PACKAGE = "dev.argus"
@@ -1176,6 +1178,9 @@ class DraftValidator(
                     err("notification_own_package", "Il package Argus non può innescare proprie automazioni")
                 if (trigger.conversationId != null && trigger.conversationId.isBlank())
                     err("conversation_id_invalid", "conversationId non può essere vuoto")
+                // Un alias rimasto tale (vedi ContactAliasMapper) non combacerebbe mai con una notifica.
+                if (trigger.conversationId?.let(UNRESOLVED_ALIAS::matches) == true)
+                    err("conversation_id_unresolved", "Contatto non riconosciuto: non è in whitelist")
                 if (trigger.conversationId == null && !trigger.sender.isNullOrBlank())
                     warn("sender_spoofable", "Match per display name: spoofabile, preferire conversationId")
                 validateOptionalText(trigger.sender, "sender_invalid", err)

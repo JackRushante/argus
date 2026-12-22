@@ -457,4 +457,15 @@ class CliBridgeParserTest {
         val codes = validator.validate(draft, emptySet()).map { it.code }
         assertFalse("ringer_mode_invalid" in codes, codes.toString())
     }
+
+    @Test
+    fun `cron and ringer are normalized in the end of a span rule too`() {
+        val draft = CliBridgeParser().parseCompile(
+            """ok @@META@@ {"draft":{"name":"x","trigger":{"type":"time","cron":"0 8 * * *","tz":"Europe/Rome"},"actions":[{"type":"set_wifi","on":true}],"exit":{"trigger":{"type":"time","cron":"0 30 18 * * *","tz":"Europe/Rome"},"actions":[{"type":"set_ringer","mode":"VIBRATE"}]}}}""",
+        ).draft
+
+        val exit = kotlin.test.assertNotNull(draft?.exit)
+        kotlin.test.assertEquals("30 18 * * *", (exit.trigger as dev.argus.engine.model.Trigger.Time).cron)
+        kotlin.test.assertEquals("vibrate", (exit.actions.single() as dev.argus.engine.model.Action.SetRinger).mode)
+    }
 }

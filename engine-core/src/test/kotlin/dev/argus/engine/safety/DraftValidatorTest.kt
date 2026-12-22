@@ -849,4 +849,20 @@ class DraftValidatorTest {
             ),
         )
     }
+
+    @Test
+    fun `an unresolved contact alias is an error at the start and at the end`() {
+        val chat = Trigger.Notification("com.whatsapp", conversationId = "contact_3", isGroup = false)
+        val start = AutomationDraft("x", chat, listOf(Action.SetWifi(true)))
+        val end = AutomationDraft(
+            "x",
+            Trigger.Time(cron = "0 8 * * *", tz = "Europe/Rome"),
+            listOf(Action.SetWifi(true)),
+            exit = dev.argus.engine.model.ExitSpec(chat),
+        )
+
+        for (draft in listOf(start, end)) {
+            kotlin.test.assertTrue(v.validate(draft, emptySet()).any { it.code == "conversation_id_unresolved" })
+        }
+    }
 }
