@@ -278,20 +278,13 @@ object SpanPolicy {
     }
 }
 
-/** I trigger da ascoltare per la regola: il suo e, per una regola-intervallo, quello di fine. */
+/** I trigger da ascoltare per la regola (vedi [allTriggers]). */
 val Automation.listenedTriggers: List<Trigger>
-    get() = listOfNotNull(trigger, exit?.trigger)
+    get() = allTriggers
 
 /** Come [Automation.listenedTriggers], per una bozza (permessi e capacità chiesti all'approvazione). */
 val AutomationDraft.listenedTriggers: List<Trigger>
-    get() = listOfNotNull(trigger, exit?.trigger)
-
-/** Tutte le azioni della regola: quelle d'inizio e quelle di fine. */
-val Automation.allActions: List<Action>
-    get() = actions + exit?.actions.orEmpty()
-
-val AutomationDraft.allActions: List<Action>
-    get() = actions + exit?.actions.orEmpty()
+    get() = allTriggers
 
 /** Il primo trigger della regola del tipo [T] (inizio, poi fine): per le sorgenti con una registrazione per regola. */
 inline fun <reified T : Trigger> Automation.listenedTrigger(): T? = listenedTriggers.firstNotNullOfOrNull { it as? T }
