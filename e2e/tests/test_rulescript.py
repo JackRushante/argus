@@ -54,6 +54,11 @@ class DetailTest(unittest.TestCase):
     def test_a_valid_rule_that_does_not_load_fails(self):
         self.assertEqual("fail", rulescript.evaluate_detail(output(LOAD="x"), "ok")[0])
 
+    def test_the_preparation_runs_before_the_load_and_the_cleanup_after(self):
+        script = rulescript.build_detail_script({**BASE_RECORD, "pre": ["echo prima"], "cleanup": ["echo dopo"]})
+        self.assertLess(script.index("echo prima"), script.index("##LOAD##"))
+        self.assertGreater(script.index("echo dopo"), script.index("##SHOWN##"))
+
     @unittest.skipUnless(shutil.which("sh"), "serve sh")
     def test_the_script_is_valid_shell(self):
         rule = {**BASE_RECORD["rule"], "name": "l'app \"x\" & <y>"}

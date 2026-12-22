@@ -358,6 +358,7 @@ def build_detail_script(rec: dict, wait_s: int = 6) -> str:
     rule_json = json.dumps(rec["rule"], ensure_ascii=False, separators=(",", ":"))
     return "\n".join([
         PRELUDE,
+        *[f"{{ {command}; }} >/dev/null 2>&1" for command in rec.get("pre", [])],  # es. la posizione simulata
         f"LARG=$(printf %s {q(rule_json)} | enc)",
         "echo '##LOAD##'; L=$(call reset_load \"$LARG\"); echo \"$L\"",
         "ID=$(printf %s \"$L\" | b | base64 -d 2>/dev/null | sed -n 's#.*\"id\":\"\\([^\"]*\\)\".*#\\1#p')",
@@ -375,6 +376,7 @@ def build_detail_script(rec: dict, wait_s: int = 6) -> str:
         "  echo '##PID##'; [ \"$P\" = \"$(pidof dev.argus)\" ] && echo same || echo changed",
         "  echo '##SHOWN##'; [ $n -lt %d ] && echo yes || echo no" % int(wait_s),
         "fi",
+        *[f"{{ {command}; }} >/dev/null 2>&1" for command in rec.get("cleanup", [])],
         "echo '##END##'",
     ]) + "\n"
 
