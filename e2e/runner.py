@@ -317,14 +317,14 @@ def run_config(emu, records, config, only, verbose) -> List[Result]:
     return results
 
 
-def run_details(emu: Emulator, records: List[dict], only, verbose: bool) -> List[Result]:
+def run_details(emu: Emulator, records: List[dict], config: str, only, verbose: bool) -> List[Result]:
     """Apre la scheda di ogni regola: i test unitari girano sulla JVM e non vedono cio' che solo Android rifiuta."""
     results: List[Result] = []
     selected = [r for r in records if not only or r["id"] in only]
     for index, rec in enumerate(selected, 1):
         started = time.time()
         completed = emu.shell(encode_script_command(build_detail_script(rec)), timeout=90)
-        status, problems = evaluate_detail(completed.stdout)
+        status, problems = evaluate_detail(completed.stdout, effective(rec, config).get("expect", {}).get("load"))
         details = {"output": completed.stdout[-6000:]} if verbose or status == "fail" else {}
         note = "la regola e' rifiutata: nessuna scheda da aprire" if status == "skip" else ""
         result = Result(id=rec["id"], title=rec["title"], config="scheda", status=status, problems=problems,
@@ -447,7 +447,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1 if gaps else 0
 
     only = set(args.only.split(",")) if args.only else None
-    configs = args.config or (["none"] if args.details else pairwise.CONFIGS)
+    # Le schede si aprono dove si carica ogni regola valida: senza Shizuku o root una cinquantina e' rifiutata.
+    configs = args.config or (["shizuku_root"] if args.details else pairwise.CONFIGS)
     emu = Emulator(verbose=args.verbose)
     if not args.no_start:
         emu.start()
@@ -469,7 +470,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for config in configs:
             statuses[config] = switch_config(emu, config, args.verbose)
             restore_baseline(emu)
-            results += run_details(emu, records, only, args.verbose) if args.details else run_config(emu, records, config, only, args.verbose)
+            results += run_details(emu, records, config, only, args.verbose) if args.details else run_config(emu, records, config, only, args.verbose)
             restore_baseline(emu)
             # Rapporto parziale dopo ogni configurazione: una corsa interrotta non perde quelle gia' finite.
             write_report(Path(args.report_dir), records, results, statuses, meta())

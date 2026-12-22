@@ -49,6 +49,10 @@ class DetailTest(unittest.TestCase):
     def test_an_open_detail_passes_and_a_refused_rule_is_skipped(self):
         self.assertEqual(("pass", []), rulescript.evaluate_detail(output(CRASH="", PID="same", SHOWN="yes")))
         self.assertEqual(("skip", []), rulescript.evaluate_detail(output(LOAD="x")))
+        self.assertEqual(("skip", []), rulescript.evaluate_detail(output(LOAD="x"), {"fail": {"code": "x"}}))
+
+    def test_a_valid_rule_that_does_not_load_fails(self):
+        self.assertEqual("fail", rulescript.evaluate_detail(output(LOAD="x"), "ok")[0])
 
     @unittest.skipUnless(shutil.which("sh"), "serve sh")
     def test_the_script_is_valid_shell(self):

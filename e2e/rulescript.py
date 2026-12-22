@@ -384,13 +384,15 @@ def _xml(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def evaluate_detail(output: str) -> Tuple[str, List[str]]:
-    """('pass'|'fail'|'skip', problemi): 'skip' se la regola non si carica (le voci che provano un rifiuto)."""
+def evaluate_detail(output: str, expect_load: object = None) -> Tuple[str, List[str]]:
+    """('pass'|'fail'|'skip', problemi): 'skip' se la regola non si carica (le voci che provano un rifiuto).
+
+    Con `expect_load` "ok" una regola non caricata e' un errore: la sua scheda non e' stata aperta."""
     sections = parse_sections(output)
     if "END" not in sections:
         return "fail", ["lo script sul telefono non e' arrivato in fondo (timeout o errore di shell)"]
     if "SHOWN" not in sections:
-        return "skip", []
+        return ("fail", ["la regola non si e' caricata: scheda non aperta"]) if expect_load == "ok" else ("skip", [])
     problems: List[str] = []
     crash = sections.get("CRASH", "").strip()
     if crash:
