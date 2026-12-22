@@ -396,7 +396,19 @@ fun ArgusNavHost() {
         val link = healthAlertLink ?: return@LaunchedEffect
         if (!onboardingCompleted) return@LaunchedEffect
         when (link) {
-            is AppDeepLink.Rule -> navController.navigate(Routes.detail(link.id)) { launchSingleTop = true }
+            is AppDeepLink.Rule -> {
+                val top = navController.currentBackStackEntry
+                val openRule = top?.arguments?.getString("id").takeIf { top?.destination?.route == Routes.DETAIL }
+                when (detailNavigation(openRule, link.id)) {
+                    DetailNavigation.STAY -> Unit
+                    // Il ViewModel del Dettaglio legge l'id una volta sola: per un'altra regola serve una
+                    // destinazione nuova, non `launchSingleTop` su quella aperta.
+                    DetailNavigation.REPLACE -> navController.navigate(Routes.detail(link.id)) {
+                        popUpTo(Routes.DETAIL) { inclusive = true }
+                    }
+                    DetailNavigation.OPEN -> navController.navigate(Routes.detail(link.id))
+                }
+            }
             AppDeepLink.System -> switchTop(Routes.SETTINGS)
         }
         HealthAlertNavigation.consume(link)
