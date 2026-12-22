@@ -2,7 +2,7 @@
 
 Release and engineering notes, newest first.
 
-## v0.8.2 (unreleased) — Fixes for spans, privacy, calls and calendar; one-time codes
+## v0.8.2 (2026-12-22) — Fixes for spans, privacy, calls and calendar; one-time codes
 
 A release of fixes, from a full code audit of 0.8.1. Rules and data stay as they are; a few approved rules behave
 differently, listed under "Changed", and some shell and link rules may need a review, listed under "Security and
