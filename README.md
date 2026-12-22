@@ -292,6 +292,7 @@ random token for each question.
   importer fills them in again before arming). Import from pasted text, from a file or from another app,
   or pick one of 12 templates. Every import becomes a draft to approve, marked as imported. When an edit
   replaces an approved rule, approval shows what changes.
+- **Restoring is additive**: a backup adds the stored values and modes you do not have and never overwrites one you do; restored texts are treated as external data, even from an encrypted backup.
 - **Backups**: System → Rules backup exports and imports the rules, labels, modes and stored values. The
   automatic backup writes an encrypted file to a folder you choose, daily or weekly, and keeps the last 7
   (AES-256-GCM, key derived from your passphrase with PBKDF2-HMAC-SHA256, 600,000 rounds; the passphrase
