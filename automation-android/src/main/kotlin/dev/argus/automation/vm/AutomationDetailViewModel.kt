@@ -1,5 +1,7 @@
 package dev.argus.automation.vm
 
+import dev.argus.engine.model.allTriggers
+import android.os.Build
 import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
@@ -862,7 +864,9 @@ class AutomationDetailViewModel @Inject constructor(
             )
         } else {
             reviewWarnings(review, language)
-        }
+        } + listOfNotNull(
+            smsCodeDelayWarning(snapshot.draft.allTriggers, Build.VERSION.SDK_INT, language),
+        )
         val canArm = review?.canArm == true && warnings.none { it.severity == Severity.ERROR }
         val recent = recentRuns(snapshot.automationId.value, records, actionsByExecution, language)
         return DetailViewState(
@@ -931,6 +935,7 @@ class AutomationDetailViewModel @Inject constructor(
             null
         }
         val warnings = buildList {
+            smsCodeDelayWarning(automation.allTriggers, Build.VERSION.SDK_INT, language)?.let(::add)
             rule.privacyNote?.let {
                 add(UiWarning(Severity.WARNING, "privacy_generative", it))
             }

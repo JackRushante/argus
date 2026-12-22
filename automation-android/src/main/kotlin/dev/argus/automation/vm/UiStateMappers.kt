@@ -13,6 +13,7 @@ import dev.argus.engine.model.AppPackages
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationStatus
 import dev.argus.engine.model.ExitSpec
+import dev.argus.engine.model.PhoneEvent
 import dev.argus.engine.model.Trigger
 import dev.argus.engine.runtime.ActionJournalOutcome
 import dev.argus.engine.runtime.AuditKind
@@ -578,3 +579,20 @@ private fun String.validationReasons(language: RenderLanguage): String =
 
 private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ITALIAN)
 private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM", Locale.ITALIAN)
+
+/** Da Android 17 il sistema può consegnare alle app gli SMS con un codice solo dopo tre ore. */
+private const val SMS_CODE_DELAY_SDK = 37
+
+/** L'avviso del Dettaglio per le regole che aspettano un SMS, all'inizio o alla fine. */
+internal fun smsCodeDelayWarning(triggers: List<Trigger>, sdkInt: Int, language: RenderLanguage): UiWarning? {
+    if (sdkInt < SMS_CODE_DELAY_SDK) return null
+    if (triggers.none { it is Trigger.PhoneState && it.event == PhoneEvent.SMS_RECEIVED }) return null
+    return UiWarning(
+        Severity.WARNING,
+        "sms_code_delay",
+        language.pick(
+            "On Android 17 some SMS with a code (OTP) reach apps only three hours later: for those this rule runs late.",
+            "Su Android 17 alcuni SMS con un codice (OTP) arrivano alle app solo dopo tre ore: per quelli la regola scatta in ritardo.",
+        ),
+    )
+}
