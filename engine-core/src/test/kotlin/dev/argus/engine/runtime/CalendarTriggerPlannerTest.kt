@@ -78,10 +78,10 @@ class CalendarTriggerPlannerTest {
         val late = instance(2, now - CalendarTriggerPlanner.LATE_GRACE_MILLIS + minute)
         val tooLate = instance(3, now - CalendarTriggerPlanner.LATE_GRACE_MILLIS - minute)
         val future = instance(4, now + 5 * minute)
-        val due = CalendarTriggerPlanner.due(trigger, listOf(onTime, late, tooLate, future), now, emptySet())
+        val due = plan(listOf(onTime, late, tooLate, future), end = null).due
         assertEquals(listOf(2L, 1L), due.map { it.eventId })
         val firedKey = due.first().key
-        assertEquals(listOf(1L), CalendarTriggerPlanner.due(trigger, listOf(onTime, late), now, setOf(firedKey)).map { it.eventId })
+        assertEquals(listOf(1L), plan(listOf(onTime, late), end = null, fired = setOf(firedKey)).due.map { it.eventId })
         // Ciò che è dovuto non è anche «il prossimo».
         assertEquals(4, CalendarTriggerPlanner.next(trigger, listOf(onTime, future), now, emptySet())?.eventId)
     }
@@ -99,6 +99,103 @@ class CalendarTriggerPlannerTest {
         val (from, to) = CalendarTriggerPlanner.queryWindow(now)
         assertTrue(from <= now - CalendarTriggerPlanner.LATE_GRACE_MILLIS - CalendarTriggerPlanner.MAX_OFFSET_MINUTES * minute)
         assertTrue(to >= now + CalendarTriggerPlanner.LOOKAHEAD_MILLIS + CalendarTriggerPlanner.MAX_OFFSET_MINUTES * minute)
+    }
+
+    // --- 0.8.2: il piano di una regola ---
+
+    private val during = Trigger.CalendarEvent(CalendarPhase.START)
+    private val over = Trigger.CalendarEvent(CalendarPhase.END)
+
+    private fun plan(
+        instances: List<CalendarInstance>,
+        at: Long = now,
+        start: Trigger.CalendarEvent? = during,
+        end: Trigger.CalendarEvent? = over,
+        fired: Set<String> = emptySet(),
+        tracked: Long = now - 100 * 60 * minute,
+        open: Long? = null,
+    ) = CalendarTriggerPlanner.plan(start, end, instances, at, fired, tracked, open)
+
+    private fun List<CalendarOccurrence>.text() = map { "${it.phase} ${it.eventId}" }
+
+    @Test
+    fun `the end of a meeting does not count while another one is on`() {
+        val first = instance(1, now - 60 * minute, now)
+        val backToBack = instance(2, now, now + 60 * minute)
+        val overlapping = instance(3, now - 10 * minute, now + 10 * minute)
+        val open = now - 60 * minute
+        assertEquals(listOf("START 2"), plan(listOf(first, backToBack), open = open).due.text())
+        assertEquals(listOf("END 1"), plan(listOf(first, backToBack), open = open).passed.text())
+        assertEquals(emptyList(), plan(listOf(first, overlapping), open = open, fired = setOf("3:${overlapping.beginMillis}:START")).due.text())
+        // Finite tutte: una fine sola, l'ultima.
+        val both = plan(listOf(first, overlapping), at = now + 10 * minute, open = open, fired = setOf("3:${overlapping.beginMillis}:START"))
+        assertEquals(listOf("END 3"), both.due.text())
+        assertEquals(listOf("END 1"), both.passed.text())
+    }
+
+    @Test
+    fun `meetings of other titles do not keep the span going`() {
+        val standUp = Trigger.CalendarEvent(CalendarPhase.START, titleMatch = "stand-up")
+        val instances = listOf(
+            instance(1, now - 15 * minute, now, title = "Stand-up"),
+            instance(2, now, now + 60 * minute, title = "Pranzo"),
+        )
+        val plan = plan(instances, start = standUp, end = standUp.copy(phase = CalendarPhase.END), open = now - 15 * minute)
+        assertEquals(listOf("END 1"), plan.due.text())
+    }
+
+    @Test
+    fun `at the same time the end of an event comes before the start of the next`() {
+        val instances = listOf(instance(1, now - 60 * minute, now), instance(2, now, now + 60 * minute))
+        // Filtri diversi: non è «durante le riunioni», contano i singoli eventi.
+        val end = over.copy(calendar = "Lavoro")
+        assertEquals(listOf("END 1", "START 2"), plan(instances, end = end, open = now - 60 * minute).due.text())
+        // «Fra una riunione e l'altra»: la pausa comincia alla fine e finisce all'inizio dopo, qui subito.
+        assertEquals(listOf("END 1", "START 2"), plan(instances, start = over, end = during).due.text())
+    }
+
+    @Test
+    fun `an open span ends at any delay, and when its meeting is gone or moved`() {
+        val open = now - 3 * 24 * 60 * minute
+        val old = instance(1, open, open + 60 * minute)
+        assertEquals(listOf("END 1"), plan(listOf(old), open = open).due.text())
+        assertEquals(emptyList(), plan(listOf(old)).due.text())
+
+        val gone = plan(emptyList(), open = now - 20 * minute)
+        assertEquals(CalendarPhase.END, gone.due.single().phase)
+        assertEquals(now, gone.due.single().fireAtMillis)
+        assertNull(gone.due.single().title)
+        assertEquals(1, plan(listOf(instance(1, now + 60 * minute)), open = now - 20 * minute).due.size)
+        // Una volta sola, e mai se la riunione è ancora in corso.
+        assertEquals(emptyList(), plan(emptyList(), open = now - 20 * minute, fired = setOf(gone.due.single().key)).due)
+        val still = instance(1, now - 20 * minute, now + 10 * minute)
+        assertEquals(emptyList(), plan(listOf(still), open = now - 20 * minute, fired = setOf("1:${still.beginMillis}:START")).due)
+    }
+
+    @Test
+    fun `an end before the span began is not its end`() {
+        val instances = listOf(instance(1, now - 60 * minute, now - 20 * minute))
+        assertEquals(emptyList(), plan(instances, start = null, open = now - 10 * minute).due)
+    }
+
+    @Test
+    fun `a meeting already over starts nothing, and nothing from before the rule was armed counts`() {
+        val short = instance(1, now - 20 * minute, now - 5 * minute)
+        assertEquals(listOf("END 1"), plan(listOf(short)).due.text())
+        val running = instance(2, now - 20 * minute, now + 40 * minute)
+        assertEquals(listOf("START 2"), plan(listOf(running)).due.text())
+        assertEquals(emptyList(), plan(listOf(running), tracked = now - 10 * minute).due)
+        // Orologio tornato indietro: la regola non resta sorda fino a quell'ora.
+        val starting = instance(3, now, now + 40 * minute)
+        assertEquals(listOf("START 3"), plan(listOf(starting), tracked = now + 60 * minute).due.text())
+    }
+
+    @Test
+    fun `the query window reaches back to the start of an open span, up to a month`() {
+        val open = now - 3 * 24 * 60 * minute
+        assertTrue(CalendarTriggerPlanner.queryWindow(now, open).first <= open - CalendarTriggerPlanner.MAX_OFFSET_MINUTES * minute)
+        assertEquals(CalendarTriggerPlanner.queryWindow(now).second, CalendarTriggerPlanner.queryWindow(now, open).second)
+        assertTrue(CalendarTriggerPlanner.queryWindow(now, 0).first >= now - 32L * 24 * 60 * minute)
     }
 
     @Test

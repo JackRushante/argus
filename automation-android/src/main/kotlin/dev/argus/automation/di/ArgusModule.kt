@@ -656,11 +656,13 @@ object ArgusModule {
         engine: Engine,
         state: LazyDeviceStateProvider,
         frame: DispatchFrame,
+        spans: dev.argus.automation.span.PrefsSpanStore,
     ): CalendarTriggerCoordinator = CalendarTriggerCoordinator(
         store = store,
         source = source,
         firedStore = PrefsCalendarFiredStore(context),
         alarms = AndroidCalendarAlarmScheduler(context),
+        openSince = { id -> spans.get(id)?.startedAtMillis },
         dispatch = { envelope -> frame.run { engine.onTrigger(envelope) { request -> state.current(request) } } },
     )
 

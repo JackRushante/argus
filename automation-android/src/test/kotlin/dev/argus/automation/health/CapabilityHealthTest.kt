@@ -12,6 +12,7 @@ import dev.argus.engine.model.Action
 import dev.argus.engine.model.Automation
 import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.AutomationStatus
+import dev.argus.engine.model.CalendarPhase
 import dev.argus.engine.model.CreatedBy
 import dev.argus.engine.model.TimePrecision
 import dev.argus.engine.model.Transition
@@ -44,11 +45,16 @@ class CapabilityHealthTest {
     }
 
     @Test
-    fun `exact alarms matter only for punctual time rules`() {
+    fun `exact alarms matter only for punctual time rules, the phone alarm and the calendar`() {
         val snapshot = CapabilityHealthSnapshot(emptyMap(), exactAlarmsGranted = false)
         assertEquals(
             setOf(HealthCapability.EXACT_ALARMS),
             CapabilityHealth.missing(rule("exact", time(TimePrecision.EXACT)), snapshot),
+        )
+        assertEquals(setOf(HealthCapability.EXACT_ALARMS), CapabilityHealth.missing(rule("alarm", Trigger.NextAlarm(10)), snapshot))
+        assertEquals(
+            setOf(HealthCapability.EXACT_ALARMS),
+            CapabilityHealth.missing(rule("meeting", Trigger.CalendarEvent(CalendarPhase.START)), snapshot),
         )
         assertTrue(CapabilityHealth.missing(rule("flexible", time(TimePrecision.FLEXIBLE)), snapshot).isEmpty())
         assertTrue(
