@@ -102,16 +102,16 @@ import dev.argus.ui.presentation.RuleRenderDiff
 import dev.argus.ui.presentation.RuleRenderMapper
 import dev.argus.ui.presentation.RenderLanguage
 import dev.argus.ui.presentation.ValidationMessages
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -233,8 +233,9 @@ class AutomationDetailViewModel @Inject constructor(
     }
     private val mutableState = MutableStateFlow(DetailViewState())
     val state: StateFlow<DetailViewState> = mutableState.asStateFlow()
-    private val mutableEvents = MutableSharedFlow<DetailEvent>(extraBufferCapacity = 4)
-    val events = mutableEvents.asSharedFlow()
+    /** Un canale, non un flusso condiviso: la chiusura aspetta la schermata anche durante una rotazione. */
+    private val mutableEvents = Channel<DetailEvent>(Channel.BUFFERED)
+    val events = mutableEvents.receiveAsFlow()
 
     /**
      * Lingua al momento (messaggi ed errori prodotti dalle azioni). Lo stato dello schermo non la
@@ -580,7 +581,7 @@ class AutomationDetailViewModel @Inject constructor(
 
     /** Emette l'unico Close dell'azione; true = la schermata si sta chiudendo. */
     private suspend fun closeWith(message: String): Boolean {
-        mutableEvents.emit(DetailEvent.Close(message))
+        mutableEvents.send(DetailEvent.Close(message))
         return true
     }
 
@@ -723,7 +724,7 @@ class AutomationDetailViewModel @Inject constructor(
     fun onRunNow() {
         val automation = displayedAutomation
         if (automation == null || !ManualRuleCatalog.isRunnableManual(automation)) {
-            mutableEvents.tryEmit(DetailEvent.Message(runNowUnavailable(language)))
+            mutableEvents.trySend(DetailEvent.Message(runNowUnavailable(language)))
             return
         }
         // F8: una regola manuale armata parte dalla strada normale del motore (impronta, capacità,
@@ -796,7 +797,7 @@ class AutomationDetailViewModel @Inject constructor(
         val automation = displayedAutomation ?: return
         if (!ManualRuleCatalog.isRunnableManual(automation)) return
         manual.useInTile(automation.id.value)
-        mutableEvents.tryEmit(
+        mutableEvents.trySend(
             DetailEvent.Message(
                 language.pick(
                     "The quick-settings tile now runs \u201c${automation.name}\u201d.",
@@ -811,7 +812,7 @@ class AutomationDetailViewModel @Inject constructor(
         val draft = displayedDraft
         val name = draft?.draft?.name ?: automation?.name ?: return
         val recreating = draft == null && automation?.status == AutomationStatus.NEEDS_REVIEW
-        mutableEvents.tryEmit(
+        mutableEvents.trySend(
             DetailEvent.OpenChat(
                 prompt = if (recreating) {
                     language.pick("Recreate as a new rule “$name”: ", "Ricrea come nuova regola «$name»: ")
@@ -1097,7 +1098,7 @@ class AutomationDetailViewModel @Inject constructor(
         if (!DirectBootPolicy.qualifies(automation)) return
         val others = beforeUnlock.optIns.value.keys - automation.id
         if (others.size >= DirectBootCopy.MAX_RULES) {
-            mutableEvents.tryEmit(
+            mutableEvents.trySend(
                 DetailEvent.Message(
                     language.pick(
                         "At most ${DirectBootCopy.MAX_RULES} rules can be active before unlock.",
@@ -1136,7 +1137,7 @@ class AutomationDetailViewModel @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            labelAddMessage(result, language)?.let { mutableEvents.emit(DetailEvent.Message(it)) }
+            labelAddMessage(result, language)?.let { mutableEvents.send(DetailEvent.Message(it)) }
         }
     }
 
@@ -1152,7 +1153,7 @@ class AutomationDetailViewModel @Inject constructor(
                 false
             }
             if (!removed) {
-                mutableEvents.emit(
+                mutableEvents.send(
                     DetailEvent.Message(
                         language.pick("Unable to remove the label.", "Impossibile togliere l'etichetta."),
                     ),
@@ -1206,7 +1207,18 @@ class AutomationDetailViewModel @Inject constructor(
     /** «Salva file»: scrive il testo scelto nel documento indicato dall'utente. [destination] null = annullato. */
     fun onSaveShareFile(destination: Uri?, stripPersonalData: Boolean) {
         if (destination == null) return
-        val text = shareText(stripPersonalData) ?: return
+        // Foglio chiuso = il processo è stato riavviato durante la scelta del file: il documento è rimasto vuoto.
+        val text = shareText(stripPersonalData) ?: run {
+            mutableEvents.trySend(
+                DetailEvent.Message(
+                    language.pick(
+                        "Nothing was written to the file: share the rule again.",
+                        "Nel file non è stato scritto nulla: condividi di nuovo la regola.",
+                    ),
+                ),
+            )
+            return
+        }
         val service = sharing ?: return
         viewModelScope.launch {
             val saved = service.save(destination, text)
@@ -1333,16 +1345,16 @@ class AutomationDetailViewModel @Inject constructor(
             )
         ) {
             is DraftWriteResult.Saved -> {
-                mutableEvents.emit(DetailEvent.Message(appChangedArmedText(language)))
-                mutableEvents.emit(DetailEvent.OpenDetail(result.snapshot.id.value))
+                mutableEvents.send(DetailEvent.Message(appChangedArmedText(language)))
+                mutableEvents.send(DetailEvent.OpenDetail(result.snapshot.id.value))
                 false
             }
             is DraftWriteResult.Conflict -> {
                 // Esiste già una modifica in attesa su questa regola: la si apre, non se ne crea una seconda.
                 val existing = drafts.observeAll().first().firstOrNull { it.automationId == automation.id }
                 if (existing != null) {
-                    mutableEvents.emit(DetailEvent.Message(editAlreadyPendingText(language)))
-                    mutableEvents.emit(DetailEvent.OpenDetail(existing.id.value))
+                    mutableEvents.send(DetailEvent.Message(editAlreadyPendingText(language)))
+                    mutableEvents.send(DetailEvent.OpenDetail(existing.id.value))
                     false
                 } else {
                     stayWith(cannotChangeAppText(language))
@@ -1486,7 +1498,7 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun message(text: String) {
-        mutableEvents.emit(DetailEvent.Message(text))
+        mutableEvents.send(DetailEvent.Message(text))
     }
 
     private fun DetailViewState.withActionInProgress(value: Boolean): DetailViewState =

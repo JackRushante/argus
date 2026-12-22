@@ -96,6 +96,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -170,6 +171,26 @@ class AutomationDetailViewModelTest {
             audit.events.none { it.kind != AuditKind.RULE_DELETED },
             "il delete non produce altri eventi audit",
         )
+    }
+
+    @Test
+    fun `the closing event waits for a screen that is being rebuilt`() = runTest {
+        seedArmedAutomation("a1")
+        val store = RoomAutomationStore(db.automationDao())
+        val viewModel = viewModel("a1", store, DetailAuditRecorder())
+        awaitUntil("dettaglio caricato") { viewModel.state.value.detail != null }
+
+        // Nessuno ascolta: è il momento di una rotazione.
+        viewModel.onDelete()
+        awaitUntil("regola eliminata") { viewModel.state.value.detail?.actionInProgress == true }
+        awaitUntil("store vuoto") { kotlinx.coroutines.runBlocking { store.get(AutomationId("a1")) } == null }
+        advanceUntilIdle()
+        val events = mutableListOf<DetailEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect(events::add)
+        }
+
+        awaitUntil("chiusura consegnata dopo") { events.any { it is DetailEvent.Close } }
     }
 
     @Test
