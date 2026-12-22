@@ -904,6 +904,22 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `header values in the end actions never reach the model and come back`() {
+        val rule = AutomationDraft(
+            "x",
+            Trigger.Immediate,
+            listOf(Action.SetDnd(DndMode.TOTAL)),
+            exit = dev.argus.engine.model.ExitSpec(Trigger.Immediate, actions = secretBase.actions),
+        )
+
+        val prompt = composeEditPrompt("cambia l'orario", rule)
+
+        assertFalse("sk-header-secret" in prompt, prompt)
+        val redacted = EditSecretRedaction.redact(rule)
+        assertEquals(rule, EditSecretRedaction.restore(redacted.draft, redacted.originals))
+    }
+
+    @Test
     fun `an edit gets the secrets back in the draft that goes to approval`() = runTest(dispatcher) {
         val brain = QueuedBrain()
         val drafts = ViewModelDraftRepository()
