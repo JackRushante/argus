@@ -8,6 +8,7 @@ import dev.argus.engine.model.IntentTriggerPolicy
 import dev.argus.engine.model.MediaPlayState
 import dev.argus.engine.model.ModeKind
 import dev.argus.engine.model.ScreenEvent
+import dev.argus.engine.runtime.SpanPhase
 import dev.argus.engine.runtime.TriggerEnvelope
 import dev.argus.engine.runtime.TriggerEvent
 import dev.argus.engine.runtime.TriggerEventId
@@ -97,12 +98,21 @@ class DeviceEventParser {
         )
     }
 
-    /** Tempo d'uso di oggi di un'app, in minuti. `null` con un package non valido o minuti negativi. */
-    fun appUsage(pkg: String, previousMinutes: Int, currentMinutes: Int, atMillis: Long): TriggerEnvelope? {
+    /**
+     * Tempo d'uso di oggi di un'app, in minuti. `null` con un package non valido o minuti negativi. [phase] come in
+     * [TriggerEvent.AppUsageChanged]: una fine ha un id suo.
+     */
+    fun appUsage(
+        pkg: String,
+        previousMinutes: Int,
+        currentMinutes: Int,
+        atMillis: Long,
+        phase: SpanPhase? = null,
+    ): TriggerEnvelope? {
         if (!AppPackagePolicy.valid(pkg) || previousMinutes < 0 || currentMinutes < previousMinutes) return null
         return envelope(
-            TriggerEvent.AppUsageChanged(pkg, previousMinutes, currentMinutes),
-            "app_usage", pkg, previousMinutes.toString(), currentMinutes.toString(), instant(atMillis),
+            TriggerEvent.AppUsageChanged(pkg, previousMinutes, currentMinutes, phase),
+            if (phase == SpanPhase.EXIT) "app_usage_end" else "app_usage", pkg, previousMinutes.toString(), currentMinutes.toString(), instant(atMillis),
         )
     }
 

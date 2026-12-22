@@ -155,12 +155,15 @@ sealed interface TriggerEvent {
 
     /**
      * Il tempo in primo piano di oggi di [pkg], in minuti, è passato da [previousMinutes] a [currentMinutes]:
-     * il matcher decide se la soglia della regola è stata attraversata.
+     * il matcher decide se la soglia della regola è stata attraversata. [phase] = vale solo per le regole che la usano
+     * come inizio o solo per quelle che la usano come fine (0.8.2: una fine arriva anche per un intervallo aperto a
+     * soglia già superata); null = per tutte.
      */
     data class AppUsageChanged(
         val pkg: String,
         val previousMinutes: Int,
         val currentMinutes: Int,
+        val phase: SpanPhase? = null,
     ) : TriggerEvent
 
     /**

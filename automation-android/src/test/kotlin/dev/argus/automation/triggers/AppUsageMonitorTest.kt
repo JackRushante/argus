@@ -18,6 +18,7 @@ import dev.argus.engine.model.Trigger
 import dev.argus.engine.runtime.AutomationStore
 import dev.argus.engine.runtime.FireClaimRequest
 import dev.argus.engine.runtime.FireClaimResult
+import dev.argus.engine.runtime.SpanPhase
 import dev.argus.engine.runtime.TriggerEnvelope
 import dev.argus.engine.runtime.TriggerEvent
 import dev.argus.engine.runtime.TriggerMatcher
@@ -111,9 +112,7 @@ class AppUsageMonitorTest {
             zone = { zone },
             watches = { watches },
             store = store,
-            emit = { pkg, previous, current, atMillis ->
-                delivered += requireNotNull(parser.appUsage(pkg, previous, current, atMillis))
-            },
+            emit = { delivered += requireNotNull(parser.appUsage(it.pkg, it.minutes - 1, it.minutes, it.atMillis)) },
         )
 
         monitor.checkOnce()
@@ -164,7 +163,7 @@ class AppUsageMonitorTest {
             zone = { zone },
             watches = { listOf(watch) },
             store = store,
-            emit = { _, _, current, _ -> delivered += current },
+            emit = { delivered += it.minutes },
         )
         monitor().checkOnce()
         monitor().checkOnce()
@@ -173,6 +172,52 @@ class AppUsageMonitorTest {
         watch = watch.copy(fingerprint = ApprovalFingerprint("b".repeat(64)))
         monitor().checkOnce()
         assertEquals(listOf(10, 10), delivered)
+    }
+
+    /** AM-13: la fine conta solo a intervallo aperto, e a soglia già superata finisce subito. */
+    @Test
+    fun `a span that ends after some use ends even when the threshold was already passed`() = runTest {
+        val source = FakeSource(listOf(resumed(youtube, at(0))))
+        var now = at(40)
+        var openSince: Long? = null
+        val reached = mutableListOf<AppUsageReached>()
+        val end = AppUsageWatch(AutomationId("span"), fp, youtube, 30, ends = true)
+        val monitor = AppUsageMonitor(
+            scope = backgroundScope,
+            source = source,
+            nowMillis = { now },
+            zone = { zone },
+            watches = { listOf(end) },
+            store = MemoryFiredStore(),
+            openSince = { openSince },
+            emit = { reached += it },
+        )
+        // Soglia superata a intervallo chiuso: niente, e nemmeno una lettura.
+        monitor.checkOnce()
+        assertEquals(emptyList(), reached)
+        assertEquals(0, source.reads)
+
+        openSince = at(45)
+        now = at(46)
+        monitor.checkOnce()
+        assertEquals(listOf(AppUsageReached(youtube, 30, at(45), SpanPhase.EXIT)), reached)
+        openSince = null
+        now = at(47)
+        monitor.checkOnce()
+        assertEquals(1, reached.size)
+
+        // Riaperto lo stesso giorno: un'altra fine, con un altro id.
+        openSince = at(50)
+        now = at(51)
+        monitor.checkOnce()
+        val parser = DeviceEventParser()
+        val ids = reached.map { requireNotNull(parser.appUsage(it.pkg, 29, 30, it.atMillis, it.phase)).id }
+        assertEquals(2, ids.toSet().size)
+        // La fine non fa partire le regole che cominciano alla stessa soglia, e viceversa.
+        val event = TriggerEvent.AppUsageChanged(youtube, 29, 30, SpanPhase.EXIT)
+        assertTrue(TriggerMatcher().matches(Trigger.AppUsage(youtube, 30), event, SpanPhase.EXIT))
+        assertTrue(!TriggerMatcher().matches(Trigger.AppUsage(youtube, 30), event, SpanPhase.START))
+        assertTrue(!TriggerMatcher().matches(Trigger.AppUsage(youtube, 30), event.copy(phase = SpanPhase.START), SpanPhase.EXIT))
     }
 
     @Test

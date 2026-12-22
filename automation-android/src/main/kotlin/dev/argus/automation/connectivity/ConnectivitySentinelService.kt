@@ -28,9 +28,11 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dev.argus.automation.R
 import dev.argus.automation.foreground.SharedForegroundSentinel
+import dev.argus.automation.span.PrefsSpanStore
 import dev.argus.automation.triggers.AndroidDeviceEventSources
 import dev.argus.automation.triggers.DeviceEventDemand
 import dev.argus.automation.triggers.DeviceEventIngress
+import dev.argus.engine.model.AutomationId
 import dev.argus.engine.model.ConnMedium
 import dev.argus.engine.model.ConnState
 import kotlinx.coroutines.CancellationException
@@ -50,6 +52,7 @@ internal interface ConnectivitySentinelEntryPoint {
     fun deviceEventIngress(): DeviceEventIngress
     fun deviceEventDemand(): DeviceEventDemand
     fun sharedForegroundSentinel(): SharedForegroundSentinel
+    fun spanStore(): PrefsSpanStore
 }
 
 /**
@@ -115,7 +118,7 @@ class ConnectivitySentinelService : Service() {
             startAsForegroundService()
             registerPowerMonitoring()
             registerWifiMonitoring()
-            startDeviceEventSources(deviceEvents, deviceDemand)
+            startDeviceEventSources(deviceEvents, deviceDemand, entry.spanStore())
             status.setActive(true)
             monitorMarker.setActive(true)
             Log.i(TAG, "sentinella attiva")
@@ -154,7 +157,7 @@ class ConnectivitySentinelService : Service() {
     }
 
     /** Segue la domanda: registra le sorgenti richieste (anche dopo l'avvio) e toglie le altre. */
-    private fun startDeviceEventSources(ingress: DeviceEventIngress, demand: DeviceEventDemand) {
+    private fun startDeviceEventSources(ingress: DeviceEventIngress, demand: DeviceEventDemand, spans: PrefsSpanStore) {
         val sources = AndroidDeviceEventSources(
             this,
             ingress,
@@ -162,6 +165,7 @@ class ConnectivitySentinelService : Service() {
             recoverMissed,
             appPackages = { demand.appPackages.value },
             appUsageWatches = { demand.appUsage.value },
+            spanOpenSince = { id -> spans.get(id)?.startedAtMillis },
             intentWatches = { demand.intentWatches.value },
         )
         deviceSources = sources

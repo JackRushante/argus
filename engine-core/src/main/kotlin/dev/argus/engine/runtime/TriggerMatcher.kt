@@ -10,7 +10,9 @@ class TriggerMatcher {
      * entra in una modalità, come sempre.
      */
     fun matches(spec: Trigger, event: TriggerEvent, phase: SpanPhase): Boolean =
-        !(phase == SpanPhase.START && event is TriggerEvent.UserModeChanged && event.to == null) && matches(spec, event)
+        !(phase == SpanPhase.START && event is TriggerEvent.UserModeChanged && event.to == null) &&
+            !(event is TriggerEvent.AppUsageChanged && event.phase != null && event.phase != phase) &&
+            matches(spec, event)
 
     fun matches(spec: Trigger, event: TriggerEvent): Boolean = when {
         spec is Trigger.Time && event is TriggerEvent.TimeFired -> true
