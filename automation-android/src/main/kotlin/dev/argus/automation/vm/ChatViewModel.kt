@@ -236,10 +236,14 @@ class ChatViewModel @Inject constructor(
         requestGeneration += 1
         sendJob?.cancel()
         sendJob = null
-        editContext = null
+        // La modifica resta aperta e il testo torna nel campo; il chiarimento in sospeso invece si chiude,
+        // altrimenti la prossima richiesta partirebbe come risposta alla vecchia domanda.
+        val restored = listOfNotNull(clarificationContext?.originalPrompt, lastPrompt).joinToString(" ")
+        clarificationContext = null
         turnErrorCode = null
         mutableState.update {
             it.copy(
+                input = it.input.ifBlank { restored.take(CompileLimits.MAX_INPUT_CHARS) },
                 sending = false,
                 sendingElapsedSec = null,
                 sendingTimeoutSec = null,

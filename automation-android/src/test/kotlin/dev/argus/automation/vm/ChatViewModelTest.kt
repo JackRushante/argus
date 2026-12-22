@@ -192,6 +192,29 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `cancelling keeps the edit and puts the text back`() = runTest(dispatcher) {
+        val brain = QueuedBrain()
+        val viewModel = chatViewModel(brain)
+        val base = AutomationDraft(
+            name = "DND sera",
+            trigger = Trigger.Time(cron = "0 23 * * *", tz = "Europe/Rome"),
+            actions = listOf(Action.SetDnd(DndMode.PRIORITY)),
+        )
+
+        viewModel.prefillEdit("cambia l'ora", baseDraft = base)
+        viewModel.onSend()
+        runCurrent()
+        brain.removeFirst()
+        viewModel.onCancelPending()
+
+        assertEquals("cambia l'ora", viewModel.state.value.input)
+        viewModel.onSend()
+        runCurrent()
+        assertTrue("DND sera" in brain.removeFirst().prompt, "la seconda richiesta è ancora una modifica")
+        viewModel.onCancelPending()
+    }
+
+    @Test
     fun `a cancelled request cannot clear or overwrite the next request`() = runTest(dispatcher) {
         val brain = QueuedBrain()
         val viewModel = chatViewModel(brain)
@@ -204,6 +227,8 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.sending)
 
         viewModel.onCancelPending()
+        // Il testo annullato torna nel campo: svuotarlo è uscire dalla modifica.
+        viewModel.onInputChange("")
         viewModel.onInputChange("seconda")
         viewModel.onSend()
         runCurrent()
