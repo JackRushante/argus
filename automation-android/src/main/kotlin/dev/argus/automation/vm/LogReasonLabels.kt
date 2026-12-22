@@ -511,6 +511,227 @@ internal object LogReasonLabels {
             "this action cannot run before unlock",
             "questa azione non può essere eseguita prima dello sblocco",
         ),
+        // --- Esiti delle azioni di base, della shell e delle azioni AI ---
+        "action_failed" to Label(
+            "the action failed",
+            "l'azione non è riuscita",
+        ),
+        "action_invalid" to Label(
+            "the action has values that are not valid",
+            "l'azione ha valori non validi",
+        ),
+        "executor_exception" to Label(
+            "the action failed with an unexpected error",
+            "l'azione è fallita per un errore imprevisto",
+        ),
+        "base_executor_unavailable" to Label(
+            "this action is not available right now",
+            "questa azione non è disponibile ora",
+        ),
+        "unsupported_phase" to Label(
+            "this action cannot run at this point of the rule",
+            "questa azione non può essere eseguita in questo punto della regola",
+        ),
+        "p4_not_yet_executable" to Label(
+            "this action cannot run at this point of the rule",
+            "questa azione non può essere eseguita in questo punto della regola",
+        ),
+        "p4_capture_unavailable" to Label(
+            "the result of this action cannot be kept",
+            "il risultato di questa azione non si può conservare",
+        ),
+        "alarm_app_unresolved" to Label(
+            "no clock app accepted the request",
+            "nessuna app orologio ha accettato la richiesta",
+        ),
+        "clipboard_source_missing" to Label(
+            "there was no text to copy",
+            "non c'era un testo da copiare",
+        ),
+        "clipboard_write_failed" to Label(
+            "the clipboard could not be written",
+            "non è stato possibile scrivere negli appunti",
+        ),
+        "extraction_regex_invalid" to Label(
+            "the pattern used to pick the text is not valid",
+            "il modello per estrarre il testo non è valido",
+        ),
+        "otp_not_found" to Label(
+            "no code in the message",
+            "nessun codice nel messaggio",
+        ),
+        "dnd_policy_unavailable" to Label(
+            "the Do Not Disturb access is missing",
+            "manca l'accesso a Non disturbare",
+        ),
+        "ringer_policy_unavailable" to Label(
+            "changing the ringer needs the Do Not Disturb access",
+            "per cambiare la suoneria serve l'accesso a Non disturbare",
+        ),
+        "volume_policy_unavailable" to Label(
+            "muting needs the Do Not Disturb access",
+            "per azzerare il volume serve l'accesso a Non disturbare",
+        ),
+        "ringer_mode_invalid" to Label(
+            "the ringer mode is not valid",
+            "la modalità della suoneria non è valida",
+        ),
+        "volume_change_not_applied" to Label(
+            "Android did not apply the volume change",
+            "Android non ha applicato il cambio di volume",
+        ),
+        "ringer_change_not_applied" to Label(
+            "Android did not apply the ringer change",
+            "Android non ha applicato il cambio di suoneria",
+        ),
+        "launch_app_unresolved" to Label(
+            "the app could not be opened (is it installed?)",
+            "non è stato possibile aprire l'app (è installata?)",
+        ),
+        "open_url_invalid" to Label(
+            "the address is not valid",
+            "l'indirizzo non è valido",
+        ),
+        "settings_screen_unresolved" to Label(
+            "this settings screen is not on the phone",
+            "questa schermata delle impostazioni non esiste sul telefono",
+        ),
+        "torch_unavailable" to Label(
+            "the flashlight is not available",
+            "la torcia non è disponibile",
+        ),
+        "vibrator_unavailable" to Label(
+            "the phone cannot vibrate",
+            "il telefono non può vibrare",
+        ),
+        "gesture_sensor_failed" to Label(
+            "the gesture sensor did not start",
+            "il sensore del gesto non è partito",
+        ),
+        "request_trigger_sensor_failed" to Label(
+            "the sensor did not start",
+            "il sensore non è partito",
+        ),
+        "request_trigger_sensor_rejected" to Label(
+            "Android refused to start the sensor",
+            "Android ha rifiutato l'avvio del sensore",
+        ),
+        "reply_package_untrusted" to Label(
+            "replies are not allowed in that app",
+            "in quella app le risposte non sono ammesse",
+        ),
+        "shell_capture_unavailable" to Label(
+            "the command output cannot be kept",
+            "l'uscita del comando non si può conservare",
+        ),
+        "shell_output_too_large" to Label(
+            "the command output is too long",
+            "l'uscita del comando è troppo lunga",
+        ),
+        "shell_timeout" to Label(
+            "the command took too long",
+            "il comando ha impiegato troppo tempo",
+        ),
+        "shell_unavailable" to Label(
+            "the privileged shell is not available",
+            "la shell privilegiata non è disponibile",
+        ),
+        "generative_lane_unavailable" to Label(
+            "AI actions are not available right now",
+            "le azioni AI non sono disponibili ora",
+        ),
+        "lane_failed" to Label(
+            "the AI action failed",
+            "l'azione AI non è riuscita",
+        ),
+        "brain_failed" to Label(
+            "the AI did not give a usable answer",
+            "l'AI non ha dato una risposta utilizzabile",
+        ),
+        "act_timeout" to Label(
+            "the AI did not answer in time",
+            "l'AI non ha risposto in tempo",
+        ),
+        "action_contract_invalid" to Label(
+            "the AI action is not valid",
+            "l'azione AI non è valida",
+        ),
+        "action_changed" to Label(
+            "the AI action no longer matches the approved rule",
+            "l'azione AI non corrisponde più alla regola approvata",
+        ),
+        "approval_changed" to Label(
+            "the rule changed after it was approved",
+            "la regola è cambiata dopo l'approvazione",
+        ),
+        "rule_inactive" to Label(
+            "the rule was switched off",
+            "la regola è stata spenta",
+        ),
+        "rule_missing" to Label(
+            "the rule no longer exists",
+            "la regola non esiste più",
+        ),
+        "capture_required" to Label(
+            "the AI answer had nowhere to be kept",
+            "la risposta dell'AI non aveva dove essere conservata",
+        ),
+        "channel_expired" to Label(
+            "the time to reply ran out",
+            "il tempo per rispondere è scaduto",
+        ),
+        "notify_failed" to Label(
+            "the notification could not be shown",
+            "non è stato possibile mostrare la notifica",
+        ),
+        "reply_channel_unavailable" to Label(
+            "the chat could no longer be replied to",
+            "non era più possibile rispondere in quella chat",
+        ),
+        "reply_send_failed" to Label(
+            "the reply was not sent",
+            "la risposta non è stata inviata",
+        ),
+        "budget_exceeded" to Label(
+            "the AI spending limit was reached",
+            "raggiunto il limite di spesa AI",
+        ),
+        "budget_unpriced_model" to Label(
+            "the model has no price, so the spending limit cannot be checked",
+            "il modello non ha un prezzo, quindi il limite di spesa non si può controllare",
+        ),
+        "bridge_configuration" to Label(
+            "the AI provider is not set up",
+            "il provider AI non è configurato",
+        ),
+        "bridge_timeout" to Label(
+            "the AI provider did not answer in time",
+            "il provider AI non ha risposto in tempo",
+        ),
+        "bridge_network" to Label(
+            "the AI provider could not be reached",
+            "il provider AI non è raggiungibile",
+        ),
+        "bridge_auth" to Label(
+            "the AI provider refused the key",
+            "il provider AI ha rifiutato la chiave",
+        ),
+        "bridge_http" to Label(
+            "the AI provider returned an error",
+            "il provider AI ha restituito un errore",
+        ),
+        "bridge_protocol" to Label(
+            "the AI provider sent an unreadable answer",
+            "il provider AI ha mandato una risposta illeggibile",
+        ),
+        "bridge_rate_limit" to Label(
+            "the AI provider is busy (too many requests)",
+            "il provider AI è occupato (troppe richieste)",
+        ),
+        "bridge_budget" to Label(
+            "the AI provider has no credit left",
+            "credito del provider AI esaurito",
+        ),
         // --- Codici generici (nessun motivo più preciso disponibile) ---
         "execution_error" to Label("unspecified error", "errore non specificato"),
         "policy_blocked" to Label("unspecified policy", "policy non specificata"),
@@ -522,12 +743,18 @@ internal object LogReasonLabels {
 
     /** Etichetta nella lingua richiesta, o null se il codice non è noto. */
     fun label(code: String, l: RenderLanguage): String? =
-        labels[code]?.let { l.pick(it.en, it.it) } ?: commandExitLabel(code, l) ?: httpStatusLabel(code, l)
+        labels[code]?.let { l.pick(it.en, it.it) } ?: commandExitLabel(code, l) ?: httpStatusLabel(code, l) ?: providerStatusLabel(code, l)
 
     /** Chiamata HTTP finita con un codice non 2xx (`http_status_<n>`): conta il codice, mai il corpo. */
     private fun httpStatusLabel(code: String, l: RenderLanguage): String? {
         val status = HTTP_STATUS.matchEntire(code)?.groupValues?.get(1) ?: return null
         return l.pick("the server answered with status $status", "il server ha risposto con stato $status")
+    }
+
+    /** Errore HTTP del provider AI (`bridge_http_<status>`). */
+    private fun providerStatusLabel(code: String, l: RenderLanguage): String? {
+        val status = PROVIDER_STATUS.matchEntire(code)?.groupValues?.get(1) ?: return null
+        return l.pick("the AI provider answered with status $status", "il provider AI ha risposto con stato $status")
     }
 
     /**
@@ -551,5 +778,6 @@ internal object LogReasonLabels {
 
     private const val MAX_CODE_CHARS = 64
     private val COMMAND_EXIT = Regex("^[a-z][a-z0-9_]*_exit_([0-9]{1,3})$")
+    private val PROVIDER_STATUS = Regex("^bridge_http_([1-5][0-9]{2})$")
     private val HTTP_STATUS = Regex("^http_status_([1-5][0-9]{2})$")
 }
