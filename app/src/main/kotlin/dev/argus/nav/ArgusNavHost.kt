@@ -917,6 +917,7 @@ fun ArgusNavHost() {
                                     override fun onLoadAppChoices() = viewModel.onLoadAppChoices()
                                     override fun onChangeApp(slot: Int, packageName: String) =
                                         viewModel.onChangeApp(slot, packageName)
+                                    override fun onUseOtpCopy() = viewModel.onUseOtpCopy()
                                     override fun onAddLabel(label: String) = viewModel.onAddLabel(label)
                                     override fun onRemoveLabel(label: String) = viewModel.onRemoveLabel(label)
                                     // 0.8: active before the first unlock (organisation, no new approval).

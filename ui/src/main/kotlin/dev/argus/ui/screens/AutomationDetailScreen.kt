@@ -249,6 +249,23 @@ fun AutomationDetailScreen(
                     VerifiedReadersPanel(state.verifiedStateReaders)
                 }
 
+                // 0.8.2: la vecchia regex copia il primo numero; la sostituzione è una bozza da approvare.
+                if (state.otpUpgrade) {
+                    Column(verticalArrangement = Arrangement.spacedBy(ArgusSpacing.Small)) {
+                        Text(
+                            stringResource(R.string.detail_otp_upgrade_text),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        ArgusButton(
+                            text = stringResource(R.string.detail_otp_upgrade_action),
+                            onClick = callbacks::onUseOtpCopy,
+                            style = ButtonStyle.Outlined,
+                            fillWidth = true,
+                        )
+                    }
+                }
+
                 // F8: regola manuale armata, scorciatoia Home e riquadro delle impostazioni rapide.
                 state.manual?.let {
                     ManualEntrySection(

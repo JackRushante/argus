@@ -448,6 +448,8 @@ data class AutomationDetailState(
     val appChoices: List<AppChoiceUi>? = null,
     /** 0.7.2 (S8): la bozza viene da un file importato (`createdBy = IMPORT`), non dalla chat: l'approvazione lo dice. */
     val imported: Boolean = false,
+    /** 0.8.2: la regola salvata usa una vecchia regex per i codici: si può proporre l'estrattore OTP. */
+    val otpUpgrade: Boolean = false,
     /**
      * 0.7.2: etichette della regola salvata, con aggiungi e togli. `null` per una bozza: si etichetta una
      * regola salvata. Non cambiano la regola e non chiedono una nuova approvazione.
@@ -566,6 +568,7 @@ interface AutomationDetailCallbacks {
      * riapprovata; su una regola armata nasce una bozza di modifica, la regola resta com'è finché non la armi.
      */
     fun onChangeApp(slot: Int, packageName: String) {}
+    fun onUseOtpCopy() {}                    // 0.8.2: prepara la bozza con l'estrattore OTP, da approvare
     fun onAddLabel(label: String) {}         // 0.7.2: aggiunge un'etichetta (nessuna nuova approvazione)
     fun onRemoveLabel(label: String) {}      // 0.7.2: toglie un'etichetta
     /** 0.7.2: «Condividi» apre il foglio: il ViewModel prepara i testi in `share`. Default no-op, host-owned. */

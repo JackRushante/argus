@@ -31,6 +31,8 @@
     <string name="provider_key_required_hint">Obbligatoria.</string>
     <string name="provider_key_optional_hint">Opzionale per endpoint senza autenticazione.</string>
     <string name="provider_key_origin_changed_hint">Nuovo indirizzo del server: salvando, la chiave salvata viene tolta. Inseriscila di nuovo se il nuovo server la richiede.</string>
+    <string name="detail_otp_upgrade_text">Questa regola cerca il codice con un modello che copia il primo numero che trova. Argus sa riconoscere il codice da solo.</string>
+    <string name="detail_otp_upgrade_action">Usa il nuovo riconoscimento del codice</string>
     <string name="provider_key_remove_title">Rimuovere la chiave API?</string>
     <string name="provider_key_remove_body">La chiave salvata viene cancellata dal telefono. Per usare ancora questo provider dovrai incollarla di nuovo.</string>
     <string name="provider_key_remove">Rimuovi chiave</string>

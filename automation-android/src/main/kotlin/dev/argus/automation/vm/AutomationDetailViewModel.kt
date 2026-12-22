@@ -1,6 +1,8 @@
 package dev.argus.automation.vm
 
 import dev.argus.engine.model.allTriggers
+import dev.argus.engine.model.rewriteParts
+import dev.argus.engine.model.ClipboardExtract
 import android.os.Build
 import android.content.Context
 import android.net.Uri
@@ -184,6 +186,9 @@ private data class DetailTarget(
 ) {
     val automationId: String? = (automation?.id ?: draft?.automationId)?.value
 }
+
+/** Le regex «da 4 a 8 cifre» dei vecchi modelli e prompt per i codici. */
+private val DIGIT_CODE_REGEX = Regex("""(\[0-9]|\\d)\{[4-8](,[4-8]?)?}""")
 
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -979,6 +984,7 @@ class AutomationDetailViewModel @Inject constructor(
                     automation.status == AutomationStatus.ARMED || automation.status == AutomationStatus.DISABLED
                 },
                 usesShizuku = requiresShizuku(automation.requiredCapabilities),
+                otpUpgrade = otpUpgradeOf(automation) != null,
                 appInfo = appInfoFor(automation.trigger, automation.actions, automation.exit),
                 // Una regola armata non si modifica mai in place: «Cambia app» ne fa una bozza di modifica.
                 canChangeApp = automation.status == AutomationStatus.ARMED ||
@@ -1322,7 +1328,6 @@ class AutomationDetailViewModel @Inject constructor(
     }
 
     private suspend fun changeArmedApp(automation: Automation, slot: Int, packageName: String): Boolean {
-        val fingerprint = automation.approvalFingerprint ?: return stayWith(cannotChangeAppText(language))
         val replaced = AppPackages.replace(automation.trigger, automation.actions, slot, packageName, automation.exit)
             ?: return stayWith(cannotChangeAppText(language))
         if (replaced == AppPackages.Replaced(automation.trigger, automation.actions, automation.exit)) {
@@ -1330,6 +1335,17 @@ class AutomationDetailViewModel @Inject constructor(
         }
         val editDraft = automation.toDraft()
             .copy(trigger = replaced.trigger, actions = replaced.actions, exit = replaced.exit)
+        return createEditDraft(automation, editDraft, appChangedArmedText(language), cannotChangeAppText(language))
+    }
+
+    /** Una modifica di una regola salvata diventa una bozza da approvare: la regola non si tocca. */
+    private suspend fun createEditDraft(
+        automation: Automation,
+        editDraft: AutomationDraft,
+        created: String,
+        failed: String,
+    ): Boolean {
+        val fingerprint = automation.approvalFingerprint ?: return stayWith(failed)
         val newId = DraftId(UUID.randomUUID().toString())
         return when (
             val result = drafts.create(
@@ -1345,7 +1361,7 @@ class AutomationDetailViewModel @Inject constructor(
             )
         ) {
             is DraftWriteResult.Saved -> {
-                mutableEvents.send(DetailEvent.Message(appChangedArmedText(language)))
+                mutableEvents.send(DetailEvent.Message(created))
                 mutableEvents.send(DetailEvent.OpenDetail(result.snapshot.id.value))
                 false
             }
@@ -1357,11 +1373,51 @@ class AutomationDetailViewModel @Inject constructor(
                     mutableEvents.send(DetailEvent.OpenDetail(existing.id.value))
                     false
                 } else {
-                    stayWith(cannotChangeAppText(language))
+                    stayWith(failed)
                 }
             }
-            is DraftWriteResult.Rejected -> stayWith(cannotChangeAppText(language))
+            is DraftWriteResult.Rejected -> stayWith(failed)
         }
+    }
+
+    /** 0.8.2: propone l'estrattore OTP al posto della vecchia regex, sempre come bozza da approvare. */
+    fun onUseOtpCopy() {
+        val automation = displayedAutomation?.takeIf { displayedDraft == null } ?: return
+        val upgraded = otpUpgradeOf(automation) ?: return
+        val failure = { language.pick("Unable to prepare the change.", "Impossibile preparare la modifica.") }
+        runExclusive {
+            try {
+                createEditDraft(
+                    automation,
+                    upgraded,
+                    language.pick(
+                        "Edit draft created. The armed rule is unchanged until you approve the new version.",
+                        "Bozza di modifica creata. La regola armata resta com'è finché non approvi la nuova versione.",
+                    ),
+                    failure(),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                stayWith(failure())
+            }
+        }
+    }
+
+    /** La regola con le vecchie regex «4-8 cifre» sostituite dall'estrattore; null se non ce ne sono. */
+    private fun otpUpgradeOf(automation: Automation): AutomationDraft? {
+        if (automation.status != AutomationStatus.ARMED && automation.status != AutomationStatus.DISABLED) return null
+        val current = automation.toDraft()
+        val upgraded = current.rewriteParts(
+            onAction = { action ->
+                if (action is Action.CopyToClipboard && action.extractionRegex?.let(DIGIT_CODE_REGEX::containsMatchIn) == true) {
+                    Action.CopyToClipboard(extract = ClipboardExtract.OTP)
+                } else {
+                    action
+                }
+            },
+        )
+        return upgraded.takeIf { it != current }
     }
 
     private fun cannotChangeAppText(l: RenderLanguage) =

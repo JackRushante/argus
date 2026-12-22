@@ -241,7 +241,7 @@ random token for each question.
 | `open_settings_screen` | Opens a Settings screen from a **closed enum** (never arbitrary action strings) | Base (same background rule) |
 | `show_notification` | Local Argus notification | Base |
 | `set_alarm` / `set_timer` | **Real** clock-app alarm/timer via the `AlarmClock` Intent | Base |
-| `copy_to_clipboard` / `copy_text` | Copies the trigger payload (optionally through a linear regex) or resolved literal/variable text. The OTP path is local; Argus schedules compare-and-clear of its unchanged clip after 60 seconds (process-local) | Base |
+| `copy_to_clipboard` / `copy_text` | Copies the trigger payload (optionally through a linear regex, or only the one-time code with `extract: "OTP"`, recognised on the phone without AI) or resolved literal/variable text. The OTP path is local; Argus schedules compare-and-clear of its unchanged clip after 60 seconds (process-local) | Base |
 | `set_flashlight` / `vibrate` | Flashlight on/off, one-shot vibration | Base |
 | `speak` | Reads a text aloud with the phone's text-to-speech engine (up to 1000 characters; P4 `${var}` allowed) | Base |
 | `media_control` | Media key `PLAY\|PAUSE\|PLAY_PAUSE\|NEXT\|PREVIOUS` for the app that is playing | Base |

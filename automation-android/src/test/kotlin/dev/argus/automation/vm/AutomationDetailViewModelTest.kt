@@ -1472,6 +1472,40 @@ class AutomationDetailViewModelTest {
     }
 
     @Test
+    fun `an old code regex gets a proposal that stays a draft until approved`() = runTest {
+        val store = RoomAutomationStore(db.automationDao())
+        val old = Action.CopyToClipboard("(?:^|[^+0-9])([0-9]{4,8})(?:[^0-9]|$)")
+        val armed = persist(
+            Automation(
+                id = AutomationId("armed-otp"),
+                name = "Codice SMS",
+                createdBy = CreatedBy.USER,
+                status = AutomationStatus.ARMED,
+                trigger = Trigger.PhoneState(dev.argus.engine.model.PhoneEvent.SMS_RECEIVED),
+                actions = listOf(old),
+                enabled = true,
+            ),
+        )
+        val repository = RoomDraftRepository(db)
+        val viewModel = viewModel("armed-otp", store, DetailAuditRecorder(), RenderLanguage.EN)
+        awaitUntil("dettaglio caricato") { viewModel.state.value.detail != null }
+        assertTrue(assertNotNull(viewModel.state.value.detail).otpUpgrade)
+        val events = collectEvents(viewModel)
+
+        viewModel.onUseOtpCopy()
+        awaitUntil("bozza di modifica aperta") { events.any { it is DetailEvent.OpenDetail } }
+
+        assertEquals(listOf<Action>(old), assertNotNull(store.get(armed.id)).actions)
+        val opened = events.filterIsInstance<DetailEvent.OpenDetail>().single()
+        val draft = assertNotNull(repository.get(DraftId(opened.id)))
+        assertEquals(armed.approvalFingerprint, draft.baseAutomationFingerprint)
+        assertEquals(
+            Action.CopyToClipboard(extract = dev.argus.engine.model.ClipboardExtract.OTP),
+            draft.draft.actions.single(),
+        )
+    }
+
+    @Test
     fun `a second change app on an armed rule opens the edit that is already waiting`() = runTest {
         val store = RoomAutomationStore(db.automationDao())
         persist(
