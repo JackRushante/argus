@@ -32,6 +32,8 @@
     <string name="provider_key_required_hint">Required.</string>
     <string name="provider_key_optional_hint">Optional for endpoints without authentication.</string>
     <string name="provider_key_origin_changed_hint">New server address: saving removes the saved key. Enter it again if the new server needs it.</string>
+    <string name="provider_key_remove_title">Remove the API key?</string>
+    <string name="provider_key_remove_body">The saved key is deleted from this phone. To use this provider again you will have to paste it.</string>
     <string name="provider_key_remove">Remove key</string>
     <string name="provider_reasoning_label">Reasoning per request</string>
     <string name="provider_reasoning_default">Server default</string>

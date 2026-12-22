@@ -380,16 +380,27 @@ private fun ColumnScope.ProviderForm(
     )
     // S6: una chiave salvata si può togliere da qui (prima si poteva solo sostituire).
     if (keySaved && onRemoveKey != null) {
+        var confirmRemoval by remember { mutableStateOf(false) }
         ArgusButton(
             text = stringResource(R.string.provider_key_remove),
-            onClick = {
-                apiKey = ""
-                onRemoveKey()
-                onDismiss()
-            },
+            onClick = { confirmRemoval = true },
             style = ButtonStyle.Text,
             modifier = Modifier.testTag("provider_remove_key"),
         )
+        if (confirmRemoval) {
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.provider_key_remove_title),
+                body = stringResource(R.string.provider_key_remove_body),
+                confirmLabel = stringResource(R.string.provider_key_remove),
+                onConfirm = {
+                    confirmRemoval = false
+                    apiKey = ""
+                    onRemoveKey()
+                    onDismiss()
+                },
+                onDismiss = { confirmRemoval = false },
+            )
+        }
     }
     if (provider.reasoningEffortEditable) {
         ReasoningChoice(selected = reasoningEffort, onSelect = { reasoningEffort = it })
