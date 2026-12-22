@@ -21,6 +21,7 @@ import dev.argus.engine.model.TaintPolicy
 import dev.argus.engine.model.TelephonyActionPolicy
 import dev.argus.engine.model.UiStep
 import dev.argus.engine.model.UiStepsPolicy
+import dev.argus.engine.model.UrlSite
 import dev.argus.engine.model.ValueProvenance
 import dev.argus.engine.model.VarValue
 import dev.argus.engine.model.WriteSettingPolicy
@@ -114,11 +115,15 @@ class TaintAwareInterpolator {
                 )
                 is Action.OpenUrl -> {
                     val url = accumulator.field("url", action.url, MAX_TEXT_CHARS)
-                    // Con l'host scritto nel template, i dati inseriti dopo non possono cambiarlo.
-                    val approvedHost = literalHost(action.url)
-                    if (approvedHost != null && !approvedHost.equals(hostOf(url), ignoreCase = true)) {
-                        throw ResolutionException("url_host_changed")
+                    val changed = when (val site = UrlSite.of(action.url)) {
+                        // Con l'host scritto nel template, i dati inseriti dopo non possono cambiarlo.
+                        is UrlSite.Fixed -> site.host != null && !site.host.equals(UrlSite.hostOf(url), ignoreCase = true)
+                        // 0.8.2: un dato esterno attaccato al nome del sito non può portare a un altro sito.
+                        is UrlSite.Glued -> !site.keeps(UrlSite.hostOf(url)) &&
+                            UrlSite.variablesIn(action.url).any { scope[it]?.integrity == IntegrityLabel.TAINTED }
+                        UrlSite.Variable, null -> false
                     }
+                    if (changed) throw ResolutionException("url_host_changed")
                     action.copy(url = url)
                 }
                 is Action.ShowNotification -> action.copy(
@@ -386,21 +391,6 @@ class TaintAwareInterpolator {
 
         /** Provenienze del numero di chi ha chiamato o scritto: le sole ammesse come destinatario di un SMS. */
         val SENDER_PROVENANCE = setOf(ValueProvenance.PHONE, ValueProvenance.SMS)
-
-        /**
-         * Host del template `open_url` quando è letterale: ogni segnaposto viene dopo il `/`, `?` o `#`
-         * che chiude l'autorità. Null se l'host dipende da un segnaposto o il template non ha forma URL.
-         */
-        fun literalHost(template: String): String? {
-            if (!InterpolationPolicy.containsInterpolation(template)) return null
-            val authorityStart = template.indexOf("://").takeIf { it > 0 }?.plus(3) ?: return null
-            val authorityEnd = template.indexOfAny(charArrayOf('/', '?', '#'), authorityStart)
-                .takeIf { it >= 0 } ?: return null
-            if (template.indexOf("\${").let { it in 0 until authorityEnd }) return null
-            return hostOf(template.substring(0, authorityEnd))
-        }
-
-        fun hostOf(url: String): String? = runCatching { URI(url).host }.getOrNull()
 
         fun validResolvedShape(action: Action): Boolean = when (action) {
             is Action.SetRinger -> action.mode in setOf("normal", "vibrate", "silent")

@@ -936,6 +936,16 @@ class DraftValidator(
                     }
                 }
             }
+            // AS-11: un dato esterno attaccato al nome del sito (`https://example.com${x}`) lo può cambiare.
+            if (action is Action.OpenUrl && !parsed.malformed && !urlHasUserInfo(field.value) &&
+                UrlSite.of(field.value) is UrlSite.Glued &&
+                UrlSite.variablesIn(field.value).any { it in knownVars && declaredIntegrity[it] != IntegrityLabel.CLEAN }
+            ) {
+                err(
+                    "interpolation_tainted_authority",
+                    "Un dato esterno è attaccato al nome del sito: potrebbe aprirne un altro. Metti una / dopo il sito",
+                )
+            }
             // D1: a runtime un dato esterno entra nel comando solo quotato per contesto. Se il punto
             // del template non è quotabile in sicurezza l'azione verrebbe bloccata: meglio dirlo ora.
             if (field.shellQuoted && !parsed.malformed) {
