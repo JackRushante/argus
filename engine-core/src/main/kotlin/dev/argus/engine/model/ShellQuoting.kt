@@ -31,6 +31,9 @@ package dev.argus.engine.model
  * Il contesto si calcola in due passi: uno lessicale (apici, escape, costrutti non modellati) e uno
  * strutturale (comandi semplici, parole, posizione del comando, contesti aritmetici, variabili della
  * shell che conservano il dato). Vince il verdetto più restrittivo.
+ *
+ * Funzioni, parametri posizionali (`set -- …`, `$1`, `$@`) e `alias` portano il dato in un punto del comando che questa
+ * analisi non segue: con uno di loro nel template ogni dato esterno è [Context.NUMERIC] (0.8.2).
  */
 object ShellQuoting {
     /** Contesto di un segnaposto `${nome}` nel template del comando. */
@@ -82,7 +85,15 @@ object ShellQuoting {
     /** Come [contexts], con in più il rischio "valore letto come opzione" di ogni segnaposto. */
     fun placements(template: String, placeholders: List<IntRange>): List<Placement> {
         val lexical = lexicalScan(template, placeholders)
-        val structure = StructureScan(template, placeholders, lexical.opaqueStart).run()
+        // Un'assegnazione può venire dopo l'uso nel testo e prima nell'esecuzione (un ciclo, un trap): si ripete la
+        // lettura finché le variabili che conservano un dato sono tutte note.
+        var structure = StructureScan(template, placeholders, lexical.opaqueStart).run()
+        while (true) {
+            val again = StructureScan(template, placeholders, lexical.opaqueStart, structure).run()
+            val settled = again.knownSize == structure.knownSize
+            structure = again
+            if (settled) break
+        }
         return placeholders.indices.map { index ->
             val lexicalContext = lexical.contexts[index]
             val structural = structure.verdicts[index]
@@ -204,6 +215,36 @@ object ShellQuoting {
         "perl", "lua", "sudo", "doas",
     )
 
+    /**
+     * Nomi che, passati come parola a un comando qualsiasi, dicono che quel comando lancia una shell o un interprete
+     * (`ionice -c 3 sh -c …`, `nc -l -p 1 sh …`, `taskset`, `runcon`, `strace`…). Fuori i comandi interni della shell,
+     * che nessun programma può lanciare.
+     */
+    private val LAUNCHABLE = REEVALUATING - setOf("eval", "source", ".", "trap")
+
+    /** Comandi che non lanciano mai i propri argomenti: per loro `su`, `sh`, `watch`… sono parole qualunque. */
+    private val INERT = setOf(
+        ":", "true", "false", "echo", "print", "printf", "log", "logger", "cat", "tee", "head", "tail", "wc", "cut", "tr",
+        "sort", "uniq", "grep", "egrep", "fgrep", "ls", "stat", "cp", "mv", "rm", "ln", "mkdir", "rmdir", "touch", "chmod",
+        "chown", "du", "df", "ps", "kill", "pkill", "killall", "pgrep", "pidof", "which", "type", "whence", "basename",
+        "dirname", "realpath", "readlink", "md5sum", "sha1sum", "sha256sum", "base64", "xxd", "date", "sleep", "seq", "expr",
+        "ping", "curl", "wget", "am", "pm", "cmd", "content", "settings", "input", "svc", "wm", "ime", "appops", "service",
+        "dumpsys", "getprop", "setprop", "logcat", "screencap", "uiautomator", "monkey", "device_config",
+        "[", "[[", "test", "for", "select", "case", "read", "let", "shift", "ulimit", "unset", "set", "alias", "exit", "return",
+    )
+
+    /** Opzioni di `content` il cui valore è un pezzo di SQL. */
+    private val CONTENT_SQL = setOf("--where", "--sort")
+
+    /** Le stesse forme cercate nel testo dopo un costrutto non modellato, tolto ciò che sta fra apici singoli. */
+    private val INDIRECT_TEXT = Regex(
+        """(?<!\\)\$\{?[1-9@*]|(?<![\w-])(alias|function)[ \t]+\S|(?<![\w-])set[ \t]+([-+]\S+[ \t]+)*(--|[^-+\s;&|])|""" +
+            """[A-Za-z_]\w*\s*\(\s*\)""",
+    )
+    private val SINGLE_QUOTED_TEXT = Regex("'[^']*'")
+    private val PIPED_TEXT = Regex("""(?<!\|)\|&?(?!\|)[^|;\n]*""")
+    private val WORD_TEXT = Regex("""[\w./-]+""")
+
     private val FIND_EXEC = setOf("-exec", "-execdir", "-ok", "-okdir")
 
     private class Wrapper(
@@ -290,6 +331,8 @@ object ShellQuoting {
         private val template: String,
         private val placeholders: List<IntRange>,
         private val limit: Int,
+        /** La lettura precedente: le sue variabili sono note già dall'inizio. */
+        known: StructureScan? = null,
     ) {
         val verdicts = arrayOfNulls<Context>(placeholders.size)
         val optionLike = BooleanArray(placeholders.size)
@@ -303,8 +346,16 @@ object ShellQuoting {
         private val allWords = ArrayList<Word>()
         private var pipelineStart = 0
         private val frames = ArrayList<Frame>()
-        private val stored = HashMap<String, LinkedHashSet<Int>>()
-        private val integerVariables = HashSet(INTEGER_SPECIALS)
+        private val stored: HashMap<String, LinkedHashSet<Int>> = HashMap<String, LinkedHashSet<Int>>().also { all ->
+            known?.stored?.forEach { (name, indices) -> all[name] = LinkedHashSet(indices) }
+        }
+        private val integerVariables: HashSet<String> = HashSet(known?.integerVariables ?: INTEGER_SPECIALS)
+
+        /** Il dato può arrivare dove non lo si segue: funzioni, parametri posizionali, alias. */
+        private var indirect = false
+
+        /** Quanto si sa delle variabili: cresce a ogni lettura finché non c'è più niente da scoprire. */
+        val knownSize: Int get() = integerVariables.size + stored.size + stored.values.sumOf { it.size }
 
         fun run(): StructureScan {
             var quote = 0 // 0 fuori, 1 apici singoli, 2 doppi apici
@@ -443,6 +494,10 @@ object ShellQuoting {
                 }
                 i++
             }
+            // Una sostituzione di comando o di variabile fa parte della parola in corso: se è il nome del comando, il
+            // programma che parte non si conosce.
+            if (limit < template.length && template[limit] in "$`") currentWord().expansion = true
+            val truncated = allWords.drop(pipelineStart) + listOfNotNull(word)
             endWord()
             finishCommand()
             // Un dato conservato in una variabile e riletto dopo un costrutto non modellato: non si
@@ -454,9 +509,19 @@ object ShellQuoting {
                         indices.forEach { mark(it, Context.UNSAFE) }
                     }
                 }
+                val bare = rest.replace(SINGLE_QUOTED_TEXT, "''")
+                if (INDIRECT_TEXT.containsMatchIn(bare)) indirect = true
+                // `echo ${x} $(date) | sh`: la pipe sta oltre il punto in cui la lettura si ferma.
+                val pipedToCode = PIPED_TEXT.findAll(bare).any { piped ->
+                    WORD_TEXT.findAll(piped.value).any { isStdinCode(it.value.substringAfterLast('/')) }
+                }
+                if (pipedToCode) markEverything(truncated, Context.REEVALUATED)
             }
+            if (indirect) placeholders.indices.forEach { mark(it, Context.NUMERIC) }
             return this
         }
+
+        private fun isStdinCode(name: String): Boolean = name in STDIN_CODE || name.startsWith("python")
 
         private fun Char.isNameChar(): Boolean =
             this == '_' || this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
@@ -486,6 +551,7 @@ object ShellQuoting {
                     i = end
                 }
                 following.isDigit() || following in "?#@*!$-" -> {
+                    if (following in '1'..'9' || following == '@' || following == '*') indirect = true
                     w.expansion = true
                     w.append('$', inDouble)
                     w.append(following, inDouble)
@@ -594,7 +660,13 @@ object ShellQuoting {
 
         private fun open() {
             if (inCasePattern()) return
-            // `nome()` (definizione di funzione) non apre una subshell.
+            // `nome()` (definizione di funzione) non apre una subshell. `a=()` è un array, `@()` un pattern.
+            val name = command.words.lastOrNull()
+            if (name != null && name.lit.lastOrNull()?.isNameChar() == true &&
+                template.substring(i + 1).trimStart().startsWith(')')
+            ) {
+                indirect = true
+            }
             if (command.empty) push(")") else finishCommand()
         }
 
@@ -812,9 +884,13 @@ object ShellQuoting {
             }
             val reevaluating = name in REEVALUATING || name.startsWith("python") ||
                 (name == "find" && arguments.any { it.fixed && it.text in FIND_EXEC })
-            if (reevaluating) {
+            // Un comando che non conosciamo con una shell fra le sue parole la lancia, dovunque sia.
+            val launched = if (reevaluating || name in INERT || name in DECLARATIONS) emptyList() else {
+                arguments.mapNotNull(::launchable)
+            }
+            if (reevaluating || launched.isNotEmpty()) {
                 markEverything(whole, Context.REEVALUATED)
-                if (stdin != null && (name in STDIN_CODE || name.startsWith("python"))) {
+                if (stdin != null && (launched + name).any(::isStdinCode)) {
                     markEverything(stdin, Context.REEVALUATED)
                 }
                 return
@@ -830,6 +906,9 @@ object ShellQuoting {
                 }
             }
             when (name) {
+                "function", "alias" -> if (arguments.isNotEmpty()) indirect = true
+                "set" -> if (setsPositional(arguments)) indirect = true
+                "content", "cmd" -> if (name == "content" || arguments.firstOrNull()?.text == "content") contentSql(arguments)
                 "[", "test" -> testOperands(arguments.filterNot { name == "[" && it === arguments.lastOrNull() && it.plain && it.text == "]" })
                 "[[" -> testOperands(arguments.filterNot { it === arguments.lastOrNull() && it.plain && it.text == "]]" })
                 "let" -> arguments.forEach { arithmetic(it, 0, it.lit.length) }
@@ -843,8 +922,10 @@ object ShellQuoting {
                             flowing += w.placeholders
                             flowing += rawStored(w)
                         }
-                        arguments.filter { it.plain && !isOption(it) && IDENTIFIER.matches(it.text) }.forEach {
-                            if (flowing.isNotEmpty()) stored.getOrPut(it.text) { LinkedHashSet() } += flowing
+                        val names = arguments.filter { it.plain && !isOption(it) && IDENTIFIER.matches(it.text) }.map { it.text }
+                        // Senza nomi `read` scrive in REPLY.
+                        names.ifEmpty { listOf("REPLY") }.forEach {
+                            if (flowing.isNotEmpty()) stored.getOrPut(it) { LinkedHashSet() } += flowing
                         }
                     }
                 }
@@ -862,6 +943,36 @@ object ShellQuoting {
                 in DECLARATIONS -> declaration(name, arguments)
                 else -> optionWarnings(arguments)
             }
+        }
+
+        /** Il nome della shell o dell'interprete scritto in [w], se è uno di quelli; `$SHELL` e `$0` lo sono. */
+        private fun launchable(w: Word): String? {
+            if ("SHELL" in w.refs || w.text == "\$0") return "sh"
+            return commandName(w)?.takeIf { it in LAUNCHABLE || it.startsWith("python") }
+        }
+
+        /** `set -- a b`, `set a b`: cambia `$1`, `$2`…; `set -e` e `set -o pipefail` no. */
+        private fun setsPositional(arguments: List<Word>): Boolean {
+            var k = 0
+            while (k < arguments.size) {
+                val w = arguments[k]
+                val text = w.text
+                if (!w.fixed || text == "--" || text.length < 2 || text[0] !in "-+") return true
+                k += if (text.endsWith("o")) 2 else 1
+            }
+            return false
+        }
+
+        /** `content … --where "number='$x'"`: per il database è codice, e solo un intero non lo cambia. */
+        private fun contentSql(arguments: List<Word>) {
+            arguments.forEachIndexed { index, w ->
+                val glued = CONTENT_SQL.any { w.text.startsWith("$it=") }
+                if (glued || arguments.getOrNull(index - 1)?.let { it.fixed && it.text in CONTENT_SQL } == true) {
+                    markWord(w, Context.NUMERIC)
+                    rawStored(w).forEach { mark(it, Context.NUMERIC) }
+                }
+            }
+            optionWarnings(arguments)
         }
 
         private fun testOperands(operands: List<Word>) {
