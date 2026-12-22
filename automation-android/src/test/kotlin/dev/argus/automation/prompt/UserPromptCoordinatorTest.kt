@@ -27,6 +27,7 @@ import dev.argus.engine.runtime.TriggerEventId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import javax.crypto.KeyGenerator
@@ -306,6 +307,78 @@ class UserPromptCoordinatorTest {
         assertTrue(surface.expiries.isEmpty())
     }
 
+    /** AM-15: fra il tempo scaduto e la pulizia nessuno deve vedere la domanda senza chi la aspetta. */
+    @Test
+    fun `an unanswered question is never seen as an orphan while it closes`() = runTest {
+        lateinit var coordinator: UserPromptCoordinator
+        var sweeps = 0
+        // Lo sweep della sveglia di scadenza arriva mentre la domanda si sta togliendo.
+        blobs.onRemove = {
+            blobs.onRemove = {}
+            sweeps++
+            runBlocking { coordinator.sweep(repost = false) }
+        }
+        coordinator = coordinator(pause = { now += it })
+        assertEquals(QuestionOutcome.TimedOut, coordinator.ask(resumableContext, resumableQuestion()))
+        assertEquals(1, sweeps)
+        assertTrue(runs.resumed.isEmpty(), "il programma vivo prosegue già da solo")
+    }
+
+    // --- AM-16: scartare la notifica ---
+
+    @Test
+    fun `dismissing a confirmation is no answer and lets the rule ask again`() = runTest {
+        val coordinator = coordinator()
+        coordinator.request(request())
+        val prompt = surface.shown.single()
+
+        coordinator.dismissed(prompt.id, "0".repeat(64))
+        assertTrue(runs.closed.isEmpty())
+        coordinator.dismissed(prompt.id, prompt.token)
+        coordinator.dismissed(prompt.id, prompt.token)
+        assertEquals(listOf(AutomationId("r1") to ConfirmationClosed.EXPIRED), runs.closed)
+        assertTrue(surface.expiries.isEmpty())
+        assertFalse(coordinator.handle(prompt.id, prompt.token, PromptAnswer.Run))
+        assertEquals(ConfirmationRequestResult.REQUESTED, coordinator.request(request()))
+    }
+
+    @Test
+    fun `dismissing a question goes on as unanswered, live or after a restart`() = runTest {
+        val coordinator = coordinator()
+        val outcome = async { coordinator.ask(resumableContext, resumableQuestion()) }
+        while (surface.shown.isEmpty()) yield()
+        val live = surface.shown.single()
+        coordinator.dismissed(live.id, live.token)
+        assertEquals(QuestionOutcome.TimedOut, outcome.await())
+        assertTrue(runs.resumed.isEmpty())
+
+        val left = orphan()
+        coordinator.dismissed(left.id, left.token)
+        assertEquals(QuestionOutcome.TimedOut, runs.resumed.single().outcome)
+        assertTrue(store.all().isEmpty())
+    }
+
+    // --- AM-8: la fine dell'intervallo chiude le domande dell'inizio ---
+
+    @Test
+    fun `the end of a span closes only the questions of its rule, without running anything`() = runTest {
+        val coordinator = coordinator()
+        coordinator.request(request())
+        val waiting = surface.shown.single()
+        val left = orphan()
+        coordinator.request(request(id = "r2"))
+
+        coordinator.spanEnded(AutomationId("r1"))
+
+        assertEquals(listOf(AutomationId("r1") to ConfirmationClosed.EXPIRED), runs.closed)
+        assertTrue(runs.resumed.isEmpty())
+        assertEquals(listOf("r2"), store.all().map { it.automationId })
+        assertTrue(waiting.id in surface.dismissed && left.id in surface.dismissed)
+        assertFalse(coordinator.handle(waiting.id, waiting.token, PromptAnswer.Run))
+        assertFalse(coordinator.handle(left.id, left.token, PromptAnswer.Choice(0)))
+        assertTrue(runs.confirmed.isEmpty())
+    }
+
     @Test
     fun `a tampered blob is dropped, never half read`() = runTest {
         coordinator().request(request())
@@ -317,6 +390,9 @@ class UserPromptCoordinatorTest {
 
     private class MapBlobs : PromptBlobs {
         val values = linkedMapOf<String, String>()
+
+        /** Qualcosa che succede appena dopo una rimozione, prima che chi l'ha chiesta prosegua. */
+        var onRemove: () -> Unit = {}
         override fun all(): Map<String, String> = values.toMap()
         override fun put(key: String, value: String): Boolean {
             values[key] = value
@@ -324,6 +400,7 @@ class UserPromptCoordinatorTest {
         }
         override fun remove(key: String) {
             values.remove(key)
+            onRemove()
         }
     }
 

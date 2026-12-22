@@ -1,7 +1,9 @@
 package dev.argus.automation.prompt
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +13,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -36,8 +39,9 @@ import javax.inject.Provider
  * Notifiche delle domande (0.8). Ogni pulsante è un PendingIntent IMMUTABILE ed ESPLICITO verso
  * [UserPromptReceiver], non esportato e senza intent-filter: nessun'altra app può spedirgli un intent.
  * Porta l'id della domanda (nell'URI, così ogni pulsante ha il suo PendingIntent) e il token casuale
- * della domanda, che il coordinatore confronta a tempo costante. Esegui chiede lo sblocco del telefono
- * (API 31+): dalla schermata di blocco nessuno lo tocca al posto dell'utente.
+ * della domanda, che il coordinatore confronta a tempo costante. Esegui e le scelte di un `ask` chiedono lo
+ * sblocco del telefono (API 31+): dalla schermata di blocco nessuno li tocca al posto dell'utente. Scartare la
+ * notifica vale come nessuna risposta.
  *
  * Il testo mostrato è solo quello approvato: il nome della regola e la domanda risolta del suo `ask`.
  * Sulla schermata di blocco una versione pubblica senza testo della regola.
@@ -61,6 +65,7 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion())
+            .setDeleteIntent(promptIntent(ACTION_DISMISS, prompt, DISMISS))
         when (prompt.kind) {
             PromptKind.CONFIRM -> {
                 val text = appContext.getString(R.string.prompt08_confirm_text)
@@ -83,7 +88,11 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
                 if (prompt.choices.size <= MAX_STANDARD_ACTIONS) {
                     builder.setStyle(NotificationCompat.BigTextStyle().bigText(question))
                     prompt.choices.forEachIndexed { index, choice ->
-                        builder.addAction(0, choice, answerIntent(prompt, index.toString()))
+                        builder.addAction(
+                            NotificationCompat.Action.Builder(0, choice, answerIntent(prompt, index.toString()))
+                                .setAuthenticationRequired(true)
+                                .build(),
+                        )
                     }
                 } else {
                     // Android mostra al massimo tre pulsanti: con quattro scelte la vista espansa li ha tutti.
@@ -130,7 +139,7 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
                 } else {
                     setViewVisibility(buttonId, View.VISIBLE)
                     setTextViewText(buttonId, choice)
-                    setOnClickPendingIntent(buttonId, answerIntent(prompt, index.toString()))
+                    setOnClickPendingIntent(buttonId, choiceIntent(prompt, index.toString()))
                 }
             }
         }
@@ -140,14 +149,25 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
         .setContentTitle(appContext.getString(R.string.prompt08_public_title))
         .build()
 
-    private fun answerIntent(prompt: PendingPrompt, answer: String): PendingIntent = PendingIntent.getBroadcast(
+    private fun answerIntent(prompt: PendingPrompt, answer: String): PendingIntent =
+        promptIntent(ACTION_ANSWER, prompt, answer)
+
+    private fun promptIntent(action: String, prompt: PendingPrompt, answer: String): PendingIntent = PendingIntent.getBroadcast(
         appContext,
         0,
-        Intent(ACTION_ANSWER)
-            .setClass(appContext, UserPromptReceiver::class.java)
-            .setPackage(appContext.packageName)
-            .setData(promptUri(prompt.id, answer))
-            .putExtra(EXTRA_TOKEN, prompt.token),
+        promptRequest(appContext, UserPromptReceiver::class.java, action, promptUri(prompt.id, answer), prompt.token),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /**
+     * Un pulsante della vista a quattro scelte. Una vista propria non può chiedere lo sblocco come i pulsanti
+     * normali, ma il sistema lo chiede prima di aprire una schermata: la risposta passa da [UserPromptChoiceActivity].
+     */
+    internal fun choiceIntent(prompt: PendingPrompt, answer: String): PendingIntent = PendingIntent.getActivity(
+        appContext,
+        0,
+        promptRequest(appContext, UserPromptChoiceActivity::class.java, ACTION_ANSWER, promptUri(prompt.id, answer), prompt.token)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -187,9 +207,11 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
         const val CHANNEL_ID = "argus_user_prompts"
         internal const val ACTION_ANSWER = "dev.argus.automation.prompt.ANSWER"
         internal const val ACTION_EXPIRE = "dev.argus.automation.prompt.EXPIRE"
+        internal const val ACTION_DISMISS = "dev.argus.automation.prompt.DISMISS"
         internal const val EXTRA_TOKEN = "dev.argus.automation.prompt.TOKEN"
         internal const val RUN = "run"
         internal const val CANCEL = "cancel"
+        internal const val DISMISS = "dismiss"
         private const val EXPIRE = "expire"
         private const val MAX_STANDARD_ACTIONS = 3
         private const val TAG = "ArgusUserPrompt"
@@ -209,24 +231,43 @@ class AndroidUserPromptSurface(context: Context) : UserPromptSurface {
             .appendPath(answer)
             .build()
 
+        internal fun promptRequest(context: Context, target: Class<*>, action: String, data: Uri?, token: String?): Intent =
+            Intent(action)
+                .setClass(context, target)
+                .setPackage(context.packageName)
+                .setData(data)
+                .putExtra(EXTRA_TOKEN, token)
+
         /** La risposta di un intent del receiver, o null se l'intent non è uno dei nostri. */
-        internal fun parse(action: String?, data: Uri?): Pair<String, PromptAnswer?>? {
+        internal fun parse(action: String?, data: Uri?): Pair<String, PromptTouch>? {
             if (data == null || data.scheme != "argus" || data.host != "prompt") return null
             val segments = data.pathSegments
             if (segments.size != 2) return null
             val id = segments[0].takeIf(PendingPromptStore::wellFormedId) ?: return null
             return when (action) {
-                ACTION_EXPIRE -> if (segments[1] == EXPIRE) id to null else null
+                ACTION_EXPIRE -> if (segments[1] == EXPIRE) id to PromptTouch.Expired else null
+                ACTION_DISMISS -> if (segments[1] == DISMISS) id to PromptTouch.Dismissed else null
                 ACTION_ANSWER -> when (val answer = segments[1]) {
-                    RUN -> id to PromptAnswer.Run
-                    CANCEL -> id to PromptAnswer.Cancel
+                    RUN -> id to PromptTouch.Answered(PromptAnswer.Run)
+                    CANCEL -> id to PromptTouch.Answered(PromptAnswer.Cancel)
                     else -> answer.toIntOrNull()?.takeIf { it in 0..3 && answer.length == 1 }
-                        ?.let { id to PromptAnswer.Choice(it) }
+                        ?.let { id to PromptTouch.Answered(PromptAnswer.Choice(it)) }
                 }
                 else -> null
             }
         }
     }
+}
+
+/** Che cosa dice un intent del receiver delle domande. */
+internal sealed interface PromptTouch {
+    data class Answered(val answer: PromptAnswer) : PromptTouch
+
+    /** La notifica è stata scartata. */
+    data object Dismissed : PromptTouch
+
+    /** La sveglia di scadenza. */
+    data object Expired : PromptTouch
 }
 
 @EntryPoint
@@ -242,7 +283,7 @@ internal interface UserPromptEntryPoint {
 class UserPromptReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val parsed = AndroidUserPromptSurface.parse(intent?.action, intent?.data) ?: return
-        val (promptId, answer) = parsed
+        val (promptId, touch) = parsed
         val token = intent?.getStringExtra(AndroidUserPromptSurface.EXTRA_TOKEN)
         val coordinator = try {
             EntryPointAccessors.fromApplication(context.applicationContext, UserPromptEntryPoint::class.java)
@@ -252,13 +293,40 @@ class UserPromptReceiver : BroadcastReceiver() {
             return
         }
         launchReceiverWork(context, SOURCE) {
-            if (answer == null) coordinator.sweep(repost = false) else coordinator.handle(promptId, token, answer)
+            when (touch) {
+                is PromptTouch.Answered -> coordinator.handle(promptId, token, touch.answer)
+                PromptTouch.Dismissed -> coordinator.dismissed(promptId, token)
+                PromptTouch.Expired -> coordinator.sweep(repost = false)
+            }
         }
     }
 
     private companion object {
         const val SOURCE = "user_prompt"
         const val TAG = "ArgusUserPrompt"
+    }
+}
+
+/**
+ * Trampolino invisibile di un pulsante della vista a quattro scelte: il sistema lo apre solo dopo lo sblocco e lui
+ * passa la risposta, tale e quale, a [UserPromptReceiver]. Non esportato, non mostra nulla. Se il telefono risulta
+ * ancora bloccato non passa niente: la domanda resta aperta.
+ */
+class UserPromptChoiceActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false) {
+            sendBroadcast(
+                AndroidUserPromptSurface.promptRequest(
+                    this,
+                    UserPromptReceiver::class.java,
+                    AndroidUserPromptSurface.ACTION_ANSWER,
+                    intent?.data,
+                    intent?.getStringExtra(AndroidUserPromptSurface.EXTRA_TOKEN),
+                ),
+            )
+        }
+        finish()
     }
 }
 
