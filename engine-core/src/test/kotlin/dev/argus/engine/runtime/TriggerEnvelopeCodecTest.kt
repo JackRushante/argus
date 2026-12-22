@@ -53,6 +53,7 @@ class TriggerEnvelopeCodecTest {
         TriggerEvent.UserModeChanged("casa", "lavoro"),
         // 0.8: un cambio fatto da una regola di modalità resta concatenato anche dopo il riavvio.
         TriggerEvent.UserModeChanged("casa", null, chained = true),
+        TriggerEvent.UserModeChanged(null, "lavoro"),
         TriggerEvent.IntentReceived("com.example.watch.ping", "Ciao \"mondo\"\n"),
         TriggerEvent.IntentReceived("com.example.watch.ping"),
     )

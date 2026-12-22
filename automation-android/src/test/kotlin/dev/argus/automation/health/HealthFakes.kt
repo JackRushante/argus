@@ -58,4 +58,13 @@ internal class RecordingHealthNotifier : HealthNotifier {
     override fun clearCapabilityLost(capability: HealthCapability) {
         clearedCapabilities += capability
     }
+
+    /** I conteggi mostrati; null = avviso tolto. */
+    val notRestored = mutableListOf<Int?>()
+    override fun valuesNotRestored(count: Int) {
+        notRestored += count
+    }
+    override fun clearValuesNotRestored() {
+        notRestored += null
+    }
 }

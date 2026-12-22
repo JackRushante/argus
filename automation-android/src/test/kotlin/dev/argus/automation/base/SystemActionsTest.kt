@@ -163,6 +163,17 @@ class SystemActionsTest {
     }
 
     @Test
+    fun `restoring brightness writes the raw value and then its mode`() = runTest {
+        val manual = FakeSettings()
+        assertEquals(ActionResult.Success, executor(settings = manual).restoreBrightness(2_047, auto = false))
+        assertEquals(listOf("screen_brightness" to 2_047, "screen_brightness_mode" to 0), manual.writes)
+        val automatic = FakeSettings()
+        assertEquals(ActionResult.Success, executor(settings = automatic).restoreBrightness(7, auto = true))
+        assertEquals(listOf("screen_brightness" to 7, "screen_brightness_mode" to 1), automatic.writes)
+        assertEquals(ActionResult.Failure("action_invalid"), executor(settings = manual).restoreBrightness(-1, auto = false))
+    }
+
+    @Test
     fun `brightness needs the special permission and never writes without it`() = runTest {
         val settings = FakeSettings(writable = false)
         val exec = executor(settings = settings)

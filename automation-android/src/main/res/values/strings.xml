@@ -25,6 +25,11 @@
         <item quantity="other">%d armed rules need it. Fix it in System.</item>
     </plurals>
     <string name="argus_health_fix">Fix</string>
+    <string name="argus_health_not_restored_title">A setting did not go back to how it was</string>
+    <plurals name="argus_health_not_restored_text">
+        <item quantity="one">A rule ended but Argus could not put %1$d setting back. It tries again by itself: tap to see what is missing.</item>
+        <item quantity="other">A rule ended but Argus could not put %1$d settings back. It tries again by itself: tap to see what is missing.</item>
+    </plurals>
     <string name="argus_foreground_denied_title">Rules paused</string>
     <string name="argus_foreground_denied_text">Background rules (Wi-Fi, power, screen, battery, audio, modes) paused: open Argus to turn them back on</string>
     <!-- 0.7.2: backup automatico delle regole, dopo 3 fallimenti di fila. -->

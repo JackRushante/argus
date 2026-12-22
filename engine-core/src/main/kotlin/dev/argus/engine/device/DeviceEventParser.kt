@@ -107,15 +107,16 @@ class DeviceEventParser {
     }
 
     /**
-     * Cambio di modalità utente. `null` se [to] è vuota o troppo lunga. [chained] = cambio fatto da una regola
+     * Cambio di modalità utente; [to] null = ritorno a «nessuna modalità». `null` se [to] è vuota o troppo lunga, o
+     * se non è un cambio (da nessuna a nessuna). [chained] = cambio fatto da una regola
      * scattata da un cambio di modalità (vedi [TriggerEvent.UserModeChanged.chained]).
      */
-    fun userMode(to: String, from: String?, atMillis: Long, chained: Boolean = false): TriggerEnvelope? {
+    fun userMode(to: String?, from: String?, atMillis: Long, chained: Boolean = false): TriggerEnvelope? {
         fun valid(mode: String) = mode.isNotBlank() && mode.length <= MAX_MODE_CHARS && mode.none(Char::isISOControl)
-        if (!valid(to) || (from != null && !valid(from))) return null
+        if ((to != null && !valid(to)) || (from != null && !valid(from)) || (to == null && from == null)) return null
         return envelope(
             TriggerEvent.UserModeChanged(to, from, chained),
-            "user_mode", from.orEmpty(), to, instant(atMillis), chained.toString(),
+            "user_mode", from.orEmpty(), to.orEmpty(), instant(atMillis), chained.toString(),
         )
     }
 

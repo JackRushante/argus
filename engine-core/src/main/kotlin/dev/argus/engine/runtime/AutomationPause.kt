@@ -10,6 +10,9 @@ import dev.argus.engine.model.AutomationId
  * in pausa NESSUNA regola scatti, da nessun trigger. Lo scatto saltato non consuma nulla: niente
  * claim, niente cooldown, niente deduplica, e alla ripresa NON viene recuperato.
  *
+ * 0.8.2: la fine di un intervallo già iniziato è l'eccezione: rimette i valori anche in pausa e salta solo le
+ * azioni di fine. Senza, il telefono resterebbe nello stato di una regola a metà.
+ *
  * 0.7.2: la stessa pausa si decide anche regola per regola ([pauseCodeFor]), per la pausa di un gruppo di
  * regole con la stessa etichetta. Il trattamento dello scatto saltato è identico; cambia solo il codice
  * del Log ([PauseCodes.GROUP_PAUSED]).

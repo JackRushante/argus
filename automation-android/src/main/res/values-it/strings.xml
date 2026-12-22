@@ -24,6 +24,11 @@
         <item quantity="other">Ne hanno bisogno %d regole armate. Correggi da Sistema.</item>
     </plurals>
     <string name="argus_health_fix">Correggi</string>
+    <string name="argus_health_not_restored_title">Un\'impostazione non è tornata com\'era</string>
+    <plurals name="argus_health_not_restored_text">
+        <item quantity="one">Una regola è finita ma Argus non è riuscito a rimettere %1$d impostazione. Ci riprova da solo: tocca per vedere che cosa manca.</item>
+        <item quantity="other">Una regola è finita ma Argus non è riuscito a rimettere %1$d impostazioni. Ci riprova da solo: tocca per vedere che cosa manca.</item>
+    </plurals>
     <string name="argus_foreground_denied_title">Regole in pausa</string>
     <string name="argus_foreground_denied_text">Regole in background (Wi-Fi, alimentazione, schermo, batteria, audio, modalità) in pausa: apri Argus per riattivarle</string>
     <!-- 0.7.2: backup automatico delle regole, dopo 3 fallimenti di fila. -->

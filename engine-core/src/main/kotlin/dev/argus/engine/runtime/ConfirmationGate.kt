@@ -38,6 +38,12 @@ enum class ConfirmationRequestResult {
 fun interface ConfirmationGate {
     suspend fun request(request: ConfirmationRequest): ConfirmationRequestResult
 
+    /**
+     * 0.8.2: è arrivata la fine della regola-intervallo [automationId]. Le sue domande ancora aperte (la conferma
+     * d'inizio, o un `ask` rimasto senza il programma che lo poneva) non valgono più: si chiudono senza eseguire.
+     */
+    suspend fun spanEnded(automationId: AutomationId) = Unit
+
     companion object {
         /** Default senza runtime: nessuna regola con `confirm` esegue mai senza chiedere. */
         val UNAVAILABLE = ConfirmationGate { ConfirmationRequestResult.UNAVAILABLE }
