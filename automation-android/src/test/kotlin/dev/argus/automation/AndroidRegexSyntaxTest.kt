@@ -18,9 +18,11 @@ class AndroidRegexSyntaxTest {
             .filter(File::isDirectory)
             .flatMap { root -> root.walkTopDown().filter { it.extension == "kt" } }
         val literals = sources.flatMap { file ->
-            LITERAL.findAll(file.readText()).map { match ->
-                val raw = match.groups[1]?.value
-                val pattern = raw ?: match.groups[2]!!.value.replace("\\\\", "\\")
+            CALL.findAll(file.readText()).map { call ->
+                // Un pattern lungo può essere scritto come somma di stringhe.
+                val pattern = LITERAL.findAll(call.value).joinToString("") { part ->
+                    part.groups[1]?.value ?: part.groups[2]!!.value.replace("\\\\", "\\")
+                }
                 file.name to pattern.replace(TEMPLATE, "1")
             }
         }
@@ -61,7 +63,9 @@ class AndroidRegexSyntaxTest {
     }
 
     private companion object {
-        val LITERAL = Regex("(?s)(?:Regex|Pattern\\.compile)\\(\\s*(?:\"\"\"(.*?)\"\"\"|\"((?:[^\"\\\\]|\\\\.)*)\")")
+        const val STRING = "(?:\"\"\"(.*?)\"\"\"|\"((?:[^\"\\\\]|\\\\.)*)\")"
+        val LITERAL = Regex("(?s)$STRING")
+        val CALL = Regex("(?s)(?:Regex|Pattern\\.compile)\\(\\s*$STRING(?:\\s*\\+\\s*$STRING)*")
         val TEMPLATE = Regex("\\$(?:\\{[^}]*\\}|[A-Za-z_][A-Za-z0-9_]*)")
         val QUANTIFIER = Regex("\\{[0-9]+(?:,[0-9]*)?\\}")
         val PROPERTY = setOf('p', 'P', 'x', 'u', 'N', 'k')
