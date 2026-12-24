@@ -10,6 +10,9 @@ enum class AuthStyle { BEARER, X_API_KEY }
 /** Come il transport nomina il tetto output: OpenAI gpt-5.x rigetta max_tokens. */
 enum class OutputCapParam { MAX_TOKENS, MAX_COMPLETION_TOKENS }
 
+/** Tetto del test di connessione per un modello che ragiona prima di scrivere: si paga solo ciò che usa. */
+internal const val HEALTH_REASONING_MAX_TOKENS = 1_024
+
 /** Controllo reasoning per-request. Il wire coincide con OpenAI/llama.cpp; DEFAULT omette il campo. */
 enum class ReasoningEffort(val wireValue: String?) {
     DEFAULT(null), NONE("none"), LOW("low"), MEDIUM("medium"), HIGH("high");
@@ -57,6 +60,12 @@ enum class StructuredOutputMode { NONE, RESPONSE_FORMAT, OUTPUT_CONFIG }
 data class ProviderQuirks(
     val forceToolChoiceAuto: Boolean = false,
     val outputCapParam: OutputCapParam = OutputCapParam.MAX_TOKENS,
+    /**
+     * Tetto di output del test di connessione. Un token basta quasi ovunque e resta veloce anche su un
+     * modello locale lento; i modelli di ragionamento di OpenAI consumano token invisibili prima del testo e
+     * con un tetto così basso rispondono 400 (issue #52).
+     */
+    val healthMaxTokens: Int = 1,
     val extraBodyPassthrough: Boolean = false,
     /** Header addizionali NON di autenticazione (es. anthropic-version). */
     val extraHeaders: Map<String, String> = emptyMap(),
@@ -176,6 +185,7 @@ object ProviderCatalog {
             // testo in `output→message→output_text`. Validato live 2026-07-17.
             quirks = ProviderQuirks(
                 outputCapParam = OutputCapParam.MAX_COMPLETION_TOKENS,
+                healthMaxTokens = HEALTH_REASONING_MAX_TOKENS,
                 webSearch = WebSearchMechanism.OPENAI_RESPONSES,
                 structuredOutput = StructuredOutputMode.RESPONSE_FORMAT,
             ),

@@ -920,6 +920,61 @@ class OpenAICompatTransportTest {
         }
     }
 
+    // --- issue #52: il tetto di output del test di connessione ---
+
+    private fun capOf(request: okhttp3.mockwebserver.RecordedRequest, field: String): Int? =
+        Json.parseToJsonElement(request.body.readUtf8()).jsonObject[field]?.jsonPrimitive?.content?.toInt()
+
+    private fun outputCapTooLow(
+        message: String = "Could not finish the message because max_tokens or model output limit was reached. " +
+            "Please try again with higher max_tokens.",
+    ) = jsonResponse("""{"error":{"message":"$message"}}""").setResponseCode(400)
+
+    @Test fun `openai health leaves room for the reasoning tokens`(): Unit = runBlocking {
+        server.enqueue(reasoningReply())
+
+        transport(ProviderId.OPENAI, model = "gpt-5.4").health()
+
+        val request = assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals(1_024, capOf(request, "max_completion_tokens"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `health asks one token elsewhere and tries again with more only when the cap is too low`(): Unit = runBlocking {
+        listOf(ProviderId.OPENROUTER, ProviderId.CUSTOM_OPENAI_COMPAT).forEach { provider ->
+            listOf(
+                outputCapTooLow(),
+                outputCapTooLow(
+                    "Invalid 'max_output_tokens': integer below minimum value. Expected a value >= 16, but got 1 instead.",
+                ),
+            ).forEach { rejection ->
+                server.enqueue(rejection)
+                server.enqueue(reasoningReply())
+
+                val health = transport(provider, model = "openai/gpt-5.4").health()
+
+                assertEquals("x", (health as OpenAiCompatHealth).model)
+                val caps = List(2) { capOf(assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)), "max_tokens") }
+                assertEquals(listOf<Int?>(1, 1_024), caps, provider.name)
+            }
+        }
+    }
+
+    @Test fun `health tries the larger cap once and then reports the failure`(): Unit = runBlocking {
+        server.enqueue(outputCapTooLow())
+        server.enqueue(outputCapTooLow())
+        server.enqueue(jsonResponse("""{"error":{"message":"x is not a valid model ID"}}""").setResponseCode(400))
+        val t = transport(ProviderId.OPENROUTER, model = "x")
+
+        val tooLow = assertFailsWith<TransportException> { t.health() }
+        assertEquals(400, tooLow.statusCode)
+        assertEquals(2, server.requestCount)
+
+        // Un altro 400 non si ritenta.
+        assertFailsWith<TransportException> { t.health() }
+        assertEquals(3, server.requestCount)
+    }
+
     // --- 0.3.7 voce 3b: ragionamento obbligatorio, un solo ritentativo con `low` ---
 
     private fun mandatoryReasoning(message: String = "Reasoning is mandatory for this endpoint and cannot be disabled.") =
