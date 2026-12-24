@@ -20,6 +20,8 @@ updates:
         versions: [">=2026.11.01"]
       - dependency-name: "androidx.navigation:*"
         versions: [">=2.10.0"]
+      - dependency-name: "androidx.core:*"
+        versions: [">=1.20.0"]
       - dependency-name: "androidx.hilt:*"
         versions: [">=1.4.0"]
       - dependency-name: "com.google.dagger*"

@@ -1,0 +1,1 @@
+Corretto: «Salva e verifica» con i modelli OpenAI recenti non dà più «HTTP 400: Could not finish the message». La prova di connessione ora lascia loro spazio per rispondere. Regole e dati restano come sono.

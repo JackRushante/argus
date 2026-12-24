@@ -2,6 +2,16 @@
 
 Release and engineering notes, newest first.
 
+## v0.8.3 (2026-12-24) — Connection test with OpenAI reasoning models
+
+One fix. Rules and data stay as they are.
+
+### Fixed
+
+- "Save and verify" with OpenAI models that reason before answering (for example gpt-5.4) no longer fails with "HTTP 400:
+  Could not finish the message because max_tokens…": the connection test now leaves them room to answer. With OpenRouter
+  and Custom the test stays as light as before, and tries once more only when the provider says the limit is too low (#52).
+
 ## v0.8.2 (2026-12-22) — Fixes for spans, privacy, calls and calendar; one-time codes
 
 A release of fixes, from a full code audit of 0.8.1. Rules and data stay as they are; a few approved rules behave

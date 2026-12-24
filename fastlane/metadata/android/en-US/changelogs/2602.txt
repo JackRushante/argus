@@ -1,0 +1,1 @@
+Fixed: "Save and verify" with recent OpenAI models no longer fails with "HTTP 400: Could not finish the message". The connection test now leaves them room to answer. Rules and data stay as they are.

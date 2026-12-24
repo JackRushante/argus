@@ -373,17 +373,32 @@ class OpenAICompatTransport internal constructor(
     override suspend fun health(): TransportHealth {
         val token = resolveApiKey()
         val model = resolveModel()
+        val cap = spec.quirks.healthMaxTokens
+        val response = try {
+            ping(token, model, cap)
+        } catch (error: TransportException) {
+            // Anche un modello di OpenRouter o di un server Custom può rifiutare un tetto troppo basso: la chiave
+            // e il modello vanno bene, quindi si riprova una volta sola con lo spazio per il ragionamento.
+            if (cap >= HEALTH_REASONING_MAX_TOKENS || !error.isOutputCapTooLow()) throw error
+            ping(token, model, HEALTH_REASONING_MAX_TOKENS)
+        }
+        return OpenAiCompatHealth(model = response.model?.takeIf { it.isNotBlank() } ?: model)
+    }
+
+    private suspend fun ping(token: String?, model: String, cap: Int): ChatResponse {
         val request = ChatRequest(
             model = model,
             messages = listOf(ChatMessage("user", HEALTH_PING)),
-            maxTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_TOKENS) HEALTH_MAX_TOKENS else null,
-            maxCompletionTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_COMPLETION_TOKENS) HEALTH_MAX_TOKENS else null,
+            maxTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_TOKENS) cap else null,
+            maxCompletionTokens = if (spec.quirks.outputCapParam == OutputCapParam.MAX_COMPLETION_TOKENS) cap else null,
             reasoningEffort = config.reasoningEffort.wireValue,
         )
         // Il test di connessione porta il messaggio del provider su ogni errore (chiave configurata mascherata).
-        val response = postChat(token, request, clientErrorsOnly = false)
-        return OpenAiCompatHealth(model = response.model?.takeIf { it.isNotBlank() } ?: model)
+        return postChat(token, request, clientErrorsOnly = false)
     }
+
+    private fun TransportException.isOutputCapTooLow(): Boolean =
+        statusCode == 400 && OUTPUT_CAP_TOO_LOW.containsMatchIn(providerMessage.orEmpty())
 
     /**
      * User message del turno: framing "Messaggio ricevuto…" quando c'è una notifica (reply); obiettivo
@@ -1150,7 +1165,9 @@ class OpenAICompatTransport internal constructor(
         const val GENERATE_CONTENT_ACTION = "generateContent"
         const val GOOG_API_KEY_HEADER = "x-goog-api-key"
         const val HEALTH_PING = "ping"
-        const val HEALTH_MAX_TOKENS = 1
+        /** «Could not finish the message because max_tokens…» e «Invalid 'max_output_tokens': … below minimum value». */
+        val OUTPUT_CAP_TOO_LOW =
+            Regex("max_tokens or model output limit|max_(completion_|output_)?tokens.*below minimum", RegexOption.IGNORE_CASE)
         /** Presente nei metadata del 403 di moderazione di OpenRouter. */
         const val MODERATION_MARK = "\"flagged_input\""
         val OPENAI_NONE_EFFORT = Regex("^gpt-(5\\.\\d|6)")
