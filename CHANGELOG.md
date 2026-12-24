@@ -2,7 +2,9 @@
 
 Release and engineering notes, newest first.
 
-## Unreleased
+## v0.8.3 (2026-12-24) — Connection test with OpenAI reasoning models
+
+One fix. Rules and data stay as they are.
 
 ### Fixed
 
